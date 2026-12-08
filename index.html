@@ -118,18 +118,36 @@ function analyse(raw) {
   return out;
 }
 
-async function load(sym) {
-  symbol = sym.toUpperCase().trim();
-  if (!symbol) return;
+let loading = false;
+let lastFetchAt = 0;
+const REFRESH_MS = 5 * 60 * 1000;
+// Full history: ask from 1990 so the source returns everything it has
+// (verified 2026-12-09: one call returns all bars, e.g. FPT 3,473 bars
+// from 2013-01-02; VNDirect has no data before 2013-01-02).
+const HISTORY_FROM = 631152000; // 1990-01-01 UTC
+
+function dmy(iso) { return iso.split("-").reverse().join("/"); }
+function clockNow() {
+  return new Date().toLocaleTimeString("vi-VN", { hour12: false });
+}
+
+async function load(sym, isRefresh) {
+  const target = sym.toUpperCase().trim();
+  if (!target || loading) return;
+  loading = true;
+  const sameSymbol = target === symbol && bars.length > 0;
+  symbol = target;
   input.value = symbol;
   const url = new URL(location.href);
   url.searchParams.set("symbol", symbol);
   history.replaceState(null, "", url);
-  statusEl.className = "";
-  statusEl.textContent = "Đang tải " + symbol + " từ VNDirect…";
+  if (!isRefresh) {
+    statusEl.className = "";
+    statusEl.textContent = "Đang tải toàn bộ lịch sử " + symbol + " từ VNDirect…";
+  }
   const now = Math.floor(Date.now() / 1000);
   const qs = new URLSearchParams({ symbol, resolution: "D",
-    from: String(now - 900 * 86400), to: String(now) });
+    from: String(HISTORY_FROM), to: String(now) });
   try {
     const r = await fetch(HISTORY_URL + "?" + qs.toString());
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -137,26 +155,64 @@ async function load(sym) {
     if (d.s !== "ok" || !d.t || !d.t.length) {
       throw new Error("Không có dữ liệu cho mã " + symbol);
     }
+    const seen = new Set();
     const raw = d.t.map((ts, i) => ({
+      ts,
       date: new Date(ts * 1000).toISOString().slice(0, 10),
       o: d.o[i], h: d.h[i], l: d.l[i], c: d.c[i], v: Number(d.v[i]) || 0
-    })).filter(b => isFinite(b.c) && isFinite(b.h) && isFinite(b.l));
+    })).filter(b => isFinite(b.c) && isFinite(b.h) && isFinite(b.l) &&
+      !seen.has(b.ts) && seen.add(b.ts))
+      .sort((a, b) => a.ts - b.ts);
     if (!raw.length) throw new Error("Dữ liệu rỗng cho mã " + symbol);
+    const oldLen = bars.length;
+    const wasAtEnd = sameSymbol && viewStart + viewCount >= oldLen - 1;
     bars = analyse(raw);
-    hover = -1;
-    applyRange(rangeBars);
-    const last = bars[bars.length - 1];
-    statusEl.textContent = "Nguồn: VNDirect (dchart-api) · Dữ liệu mới nhất: " +
-      last.date.split("-").reverse().join("/") + " · " + bars.length + " phiên";
+    lastFetchAt = Date.now();
+    if (isRefresh && sameSymbol) {
+      // Keep the current view; only follow the right edge if user was there.
+      if (rangeBars === 0) { viewCount = bars.length; viewStart = 0; }
+      else if (wasAtEnd) viewStart = Math.max(0, bars.length - viewCount);
+      if (hover >= bars.length) hover = -1;
+    } else {
+      hover = -1;
+      applyRange(rangeBars);
+    }
+    const first = bars[0], last = bars[bars.length - 1];
+    statusEl.className = "";
+    statusEl.textContent = "Nguồn: VNDirect (dchart-api) · " + bars.length +
+      " phiên · từ " + dmy(first.date) + " đến " + dmy(last.date) +
+      " · Cập nhật lúc " + clockNow() + " · tự làm mới 5 phút/lần" +
+      (first.date <= "2013-01-02"
+        ? " · Lưu ý: nguồn VNDirect không có dữ liệu trước 02/01/2013" : "");
     draw();
   } catch (e) {
-    bars = [];
     statusEl.className = "error";
-    statusEl.textContent = "Lỗi tải dữ liệu " + symbol + ": " + e.message +
-      ". Kiểm tra lại mã hoặc thử lại sau.";
-    draw();
+    if (isRefresh && sameSymbol) {
+      // Keep old data on screen, warn visibly.
+      statusEl.textContent = "Làm mới " + symbol + " lúc " + clockNow() +
+        " thất bại (" + e.message + ") — đang giữ dữ liệu cũ, sẽ thử lại sau 5 phút.";
+    } else {
+      bars = [];
+      statusEl.textContent = "Lỗi tải dữ liệu " + symbol + ": " + e.message +
+        ". Kiểm tra lại mã hoặc thử lại sau.";
+      draw();
+    }
+  } finally {
+    loading = false;
   }
 }
+
+// Auto-refresh every 5 minutes; skip while tab hidden or a fetch is running,
+// and refresh immediately when the tab becomes visible again if data is stale.
+setInterval(() => {
+  if (document.hidden || loading) return;
+  load(symbol, true);
+}, REFRESH_MS);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !loading && Date.now() - lastFetchAt >= REFRESH_MS) {
+    load(symbol, true);
+  }
+});
 
 function applyRange(n) {
   rangeBars = n;
