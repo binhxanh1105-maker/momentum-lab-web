@@ -46,7 +46,7 @@ const HISTORY_URL = "https://dchart-api.vndirect.com.vn/dchart/history";
 const RANGES = [["3T", 66], ["6T", 132], ["1N", 260], ["Toàn bộ", 0]];
 const COLORS = { purple: "#c000c0", cyan: "#00d5e8", green: "#00e600",
   red: "#ff2020", yellow: "#ffff00", grid: "#333333", text: "#e8e8e8",
-  dim: "#999999" };
+  dim: "#999999", lightBlue: "#7fd4ff", blue: "#3366ff", grey40: "#666666" };
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const canvas = document.getElementById("chart");
@@ -60,6 +60,7 @@ let viewStart = 0;    // first visible bar index (float for smooth pan)
 let viewCount = 260;  // visible bars
 let hover = -1;       // hovered bar index, -1 = last bar
 let rangeBars = 260;
+let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
 
 function fmt(n, dec) {
   return Number(n).toLocaleString("en-US",
@@ -77,6 +78,37 @@ function fmtVolAxis(n) {
 }
 
 function analyse(raw) {
+  // Momentum (Van's AFL): RS_Raw weighted close ratios, PercentRank over
+  // the 252 preceding bars (AmiBroker: 100 * count(prev < current) / 252),
+  // RS_Line = EMA(RS_Pctile, 5). Null until a full window exists.
+  const momRaw = raw.map((b, i) => i >= 252
+    ? 0.4 * b.c / raw[i - 63].c + 0.2 * b.c / raw[i - 126].c +
+      0.2 * b.c / raw[i - 189].c + 0.2 * b.c / raw[i - 252].c
+    : null);
+  const momPct = momRaw.map((v, i) => {
+    if (v === null || i < 504) return null;
+    let count = 0;
+    for (let j = i - 252; j < i; j++) {
+      if (momRaw[j] === null) return null;
+      if (momRaw[j] < v) count++;
+    }
+    return 100 * count / 252;
+  });
+  const momLine = [];
+  let ema = null;
+  for (let i = 0; i < raw.length; i++) {
+    if (momPct[i] === null) { momLine.push(null); continue; }
+    ema = ema === null ? momPct[i] : ema + (momPct[i] - ema) / 3;
+    momLine.push(ema);
+  }
+  const momMark = momPct.map((v, i) => {
+    if (v === null || i === 0 || momPct[i - 1] === null) return 0;
+    const prev = momPct[i - 1];
+    if (prev <= 90 && v > 90) return 1;
+    if (prev <= 80 && v > 80) return 2;
+    if (prev <= 70 && v > 70) return 3;
+    return 0;
+  });
   const out = [];
   for (let i = 0; i < raw.length; i++) {
     const b = raw[i], prev = i > 0 ? raw[i - 1].c : null;
@@ -112,6 +144,7 @@ function analyse(raw) {
       if (b.c >= low20 * 1.20) mark = vr >= 3 ? 3 : (vr >= 2 ? 2 : 1);
     }
     out.push({ ...b, color, volMA, vr, up, down, cross, mark,
+      momPct: momPct[i], momLine: momLine[i], momMark: momMark[i],
       chg: prev ? 100 * (b.c - prev) / prev : 0,
       gtgd: b.c * b.v / 1e6 });
   }
@@ -128,6 +161,32 @@ const HISTORY_FROM = 631152000; // 1990-01-01 UTC
 
 function clockNow() {
   return new Date().toLocaleTimeString("vi-VN", { hour12: false });
+}
+
+// RS Short/Long percentiles are cross-sectional ranks, precomputed into
+// data/rs/<SYM>.json: {symbol, last:"YYYY-MM-DD", short:[...], long:[...]}
+// Arrays align to the ticker's own consecutive bars ending at "last".
+// with null where the rank is undefined. Missing file -> panes show
+// "chưa có dữ liệu RS" (never a fake 0 line).
+async function loadRS(sym) {
+  try {
+    const r = await fetch("data/rs/" + encodeURIComponent(sym) + ".json",
+      { cache: "no-cache" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (!d || !Array.isArray(d.short) || !d.last) throw new Error("bad RS file");
+    const endIdx = bars.findIndex(b => b.date === d.last);
+    if (endIdx < 0) throw new Error("RS date not in price bars");
+    const map = new Map();
+    d.short.forEach((v, i) => {
+      const bi = endIdx - (d.short.length - 1 - i);
+      if (bi >= 0) map.set(bars[bi].date, {
+        short: v, long: d.long ? d.long[i] : null });
+    });
+    rsByDate = map;
+  } catch (e) {
+    rsByDate = null;
+  }
 }
 
 async function load(sym, isRefresh) {
@@ -176,6 +235,7 @@ async function load(sym, isRefresh) {
       hover = -1;
       applyRange(rangeBars);
     }
+    await loadRS(symbol);
     statusEl.className = "";
     statusEl.textContent = "";
     resize();
@@ -244,11 +304,19 @@ function draw() {
   const narrow = W < 640;
   const infoH = narrow ? 34 : 20;
   const monthH = 18;
-  const volH = Math.round(H * 0.20);
   const priceTop = 6;
-  const priceH = H - priceTop - monthH - infoH - volH - 8;
+  // Pane order (Van's AmiBroker layout): Price, Short, Long, Momentum, Volume.
+  const panesH = H - priceTop - monthH - infoH - 8;
+  const priceH = Math.round(panesH * 0.36);
+  const shortH = Math.round(panesH * 0.13);
+  const longH = Math.round(panesH * 0.13);
+  const momH = Math.round(panesH * 0.15);
+  const volH = panesH - priceH - shortH - longH - momH;
   const priceBot = priceTop + priceH;
-  const infoTop = priceBot + monthH;
+  const shortTop = priceBot + 2, shortBot = shortTop + shortH;
+  const longTop = shortBot + 2, longBot = longTop + longH;
+  const momTop = longBot + 2, momBot = momTop + momH;
+  const infoTop = momBot + 2;
   const volTop = infoTop + infoH;
   const volBot = volTop + volH;
 
@@ -308,7 +376,7 @@ function draw() {
         const m = Number(bars[i].date.slice(5, 7));
         const label = m === 1 ? bars[i].date.slice(0, 4) : MONTHS[m - 1];
         ctx.fillStyle = COLORS.text;
-        ctx.fillText(label, xx, priceBot + monthH / 2);
+        ctx.fillText(label, xx, volBot + monthH / 2);
       }
     }
   }
@@ -388,6 +456,110 @@ function draw() {
 
   const cur = bars[hover >= 0 && hover < bars.length ? hover : bars.length - 1];
   const curIdx = hover >= 0 && hover < bars.length ? hover : bars.length - 1;
+
+  // ---- Short / Long / Momentum panes (0-100 scale) ----
+  function rsVal(i, key) {
+    if (!rsByDate) return null;
+    const r = rsByDate.get(bars[i].date);
+    return r ? r[key] : null;
+  }
+  function drawPane(top, bot, title, valueAt, colorAt, opts) {
+    const h = bot - top;
+    const y = v => bot - Math.max(0, Math.min(100, v)) / 100 * h;
+    ctx.font = "10px Arial";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    [0, 50, 100].forEach(v => {
+      ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(left + plotW, y(v)); ctx.stroke();
+      ctx.fillStyle = COLORS.text;
+      ctx.fillText(String(v), left + plotW + 6, y(v));
+    });
+    if (opts && opts.dashed) {
+      ctx.strokeStyle = COLORS.grey40;
+      ctx.setLineDash([5, 4]);
+      opts.dashed.forEach(v => {
+        ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(left + plotW, y(v)); ctx.stroke();
+        ctx.fillStyle = COLORS.dim;
+        ctx.fillText(String(v), left + plotW + 6, y(v));
+      });
+      ctx.setLineDash([]);
+    }
+    // line segments coloured per bar (AmiBroker per-bar colour)
+    ctx.lineWidth = 2;
+    for (let i = Math.max(i0, 1); i <= i1; i++) {
+      const v0 = valueAt(i - 1), v1 = valueAt(i);
+      if (v0 === null || v1 === null) continue;
+      ctx.strokeStyle = colorAt(i);
+      ctx.beginPath();
+      ctx.moveTo(x(i - 1), y(v0)); ctx.lineTo(x(i), y(v1));
+      ctx.stroke();
+    }
+    if (opts && opts.dots) {
+      for (let i = i0; i <= i1; i++) {
+        const v = valueAt(i);
+        if (v === null) continue;
+        ctx.fillStyle = colorAt(i);
+        ctx.beginPath();
+        ctx.arc(x(i), y(v), 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const curVal = valueAt(curIdx);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 12px Arial";
+    ctx.fillText(title + " " + (curVal === null ? "-" : fmt(curVal, opts && opts.dec ? 2 : 0)),
+      left + 4, top + 2);
+    if (opts && opts.emptyText && !rsByDate) {
+      ctx.fillStyle = COLORS.dim;
+      ctx.font = "12px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText(opts.emptyText, left + plotW / 2, top + h / 2 - 6);
+      ctx.textAlign = "left";
+    }
+    return y;
+  }
+  const shortColor = i => {
+    const v = rsVal(i, "short");
+    return v < 40 ? COLORS.lightBlue : v < 70 ? COLORS.red :
+      v < 90 ? COLORS.green : COLORS.purple;
+  };
+  const longColor = i => {
+    const v = rsVal(i, "long");
+    return v < 40 ? COLORS.lightBlue : v < 80 ? COLORS.red :
+      v < 90 ? COLORS.green : COLORS.purple;
+  };
+  drawPane(shortTop, shortBot, "Short", i => rsVal(i, "short"), shortColor,
+    { dots: true, emptyText: "chưa có dữ liệu RS" });
+  drawPane(longTop, longBot, "Long", i => rsVal(i, "long"), longColor,
+    { dots: true, emptyText: "chưa có dữ liệu RS" });
+  const momColor = i => {
+    const v = bars[i].momPct;
+    return v >= 90 ? COLORS.purple : v >= 80 ? COLORS.green :
+      v >= 70 ? COLORS.yellow : COLORS.blue;
+  };
+  const yMom = drawPane(momTop, momBot, "Momentum", i => bars[i].momLine,
+    momColor, { dashed: [70, 80, 90], dec: true });
+  // Momentum digit markers + white Buy arrows (every cross; see report
+  // re ExRem/ApplyStop ambiguity in the original AFL).
+  ctx.font = "bold 11px Arial";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = i0; i <= i1; i++) {
+    const b = bars[i];
+    if (!b.momMark || b.momLine === null) continue;
+    ctx.fillStyle = b.momMark === 1 ? COLORS.purple :
+      b.momMark === 2 ? COLORS.green : COLORS.yellow;
+    ctx.fillText(String(b.momMark), x(i), yMom(b.momLine - 5));
+    const xx = x(i), yy = yMom(b.momLine - 15), s = 5;
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.moveTo(xx, yy - s); ctx.lineTo(xx - s, yy + s); ctx.lineTo(xx + s, yy + s);
+    ctx.closePath(); ctx.fill();
+  }
 
   // Crosshair
   if (hover >= i0 && hover <= i1) {
