@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Momentum Lab — Xem cổ phiếu</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; color: #e8e8e8;
+    font-family: Arial, Helvetica, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 8px 10px; background: #0a0a0a; border-bottom: 1px solid #333; }
+  header .brand { font-weight: bold; margin-right: 6px; white-space: nowrap; }
+  #symbol { width: 92px; padding: 6px 8px; font-size: 16px; text-transform: uppercase;
+    background: #111; color: #fff; border: 1px solid #555; border-radius: 4px; }
+  button { padding: 6px 10px; font-size: 14px; background: #1a1a1a; color: #e8e8e8;
+    border: 1px solid #555; border-radius: 4px; cursor: pointer; }
+  button:hover { background: #2a2a2a; }
+  button.active { background: #14532d; border-color: #00e600; color: #fff; }
+  .chips, .ranges { display: flex; flex-wrap: wrap; gap: 4px; }
+  #status { width: 100%; font-size: 12px; color: #aaa; min-height: 15px; }
+  #status.error { color: #ff6060; }
+  #chartWrap { position: relative; width: 100%; }
+  canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+  @media (max-width: 640px) {
+    header .brand { display: none; }
+    button { padding: 5px 7px; font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Momentum Lab</span>
+  <input id="symbol" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Mã cổ phiếu">
+  <button id="go" type="button">Xem</button>
+  <span class="chips" id="chips"></span>
+  <span class="ranges" id="ranges"></span>
+  <div id="status">Đang tải dữ liệu…</div>
+</header>
+<div id="chartWrap"><canvas id="chart"></canvas></div>
+
+<script>
+"use strict";
+const HISTORY_URL = "https://dchart-api.vndirect.com.vn/dchart/history";
+const QUICK = ["GVR", "HPG", "FPT", "VCB", "MWG", "SSI", "VND", "TCB"];
+const RANGES = [["3T", 66], ["6T", 132], ["1N", 260], ["Toàn bộ", 0]];
+const COLORS = { purple: "#c000c0", cyan: "#00d5e8", green: "#00e600",
+  red: "#ff2020", yellow: "#ffff00", grid: "#333333", text: "#e8e8e8",
+  dim: "#999999" };
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+const canvas = document.getElementById("chart");
+const ctx = canvas.getContext("2d");
+const statusEl = document.getElementById("status");
+const input = document.getElementById("symbol");
+
+let symbol = "GVR";
+let bars = [];        // {date,o,h,l,c,v,color,volMA,vr,up,down,cross,mark}
+let viewStart = 0;    // first visible bar index (float for smooth pan)
+let viewCount = 260;  // visible bars
+let hover = -1;       // hovered bar index, -1 = last bar
+let rangeBars = 260;
+
+function fmt(n, dec) {
+  return Number(n).toLocaleString("en-US",
+    { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+function fmtInt(n) { return Math.round(n).toLocaleString("en-US"); }
+function fmtPrice(n) {
+  const s = (Math.round(n * 100) / 100).toString();
+  return s;
+}
+function fmtVolAxis(n) {
+  if (n >= 1e6) return (Math.round(n / 1e5) / 10).toString().replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return Math.round(n / 1e3) + "K";
+  return String(Math.round(n));
+}
+
+function analyse(raw) {
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const b = raw[i], prev = i > 0 ? raw[i - 1].c : null;
+    let color;
+    if (prev && b.c >= prev * 1.066) color = COLORS.purple;
+    else if (prev && b.c <= prev * 0.932) color = COLORS.cyan;
+    else if (prev && b.c > prev) color = COLORS.green;
+    else if (prev && b.c < prev) color = COLORS.red;
+    else if (prev) color = COLORS.yellow;
+    else color = b.c >= b.o ? COLORS.green : COLORS.red;
+
+    let volMA = null;
+    if (i >= 19) {
+      let s = 0;
+      for (let j = i - 19; j <= i; j++) s += raw[j].v;
+      volMA = s / 20;
+    }
+    let up = 0, down = 0;
+    for (let j = Math.max(1, i - 29); j <= i; j++) {
+      if (raw[j].c > raw[j - 1].c) up++;
+      else if (raw[j].c < raw[j - 1].c) down++;
+    }
+    const vr = volMA ? b.v / volMA : null;
+    let cross = 0;
+    if (i > 0 && volMA && out[i - 1].volMA) {
+      if (raw[i - 1].v <= out[i - 1].volMA && b.v > volMA) cross = 1;
+      else if (raw[i - 1].v >= out[i - 1].volMA && b.v < volMA) cross = -1;
+    }
+    let mark = 0;
+    if (i >= 19 && vr !== null && vr > 1) {
+      let low20 = Infinity;
+      for (let j = i - 19; j <= i; j++) low20 = Math.min(low20, raw[j].l);
+      if (b.c >= low20 * 1.20) mark = vr >= 3 ? 3 : (vr >= 2 ? 2 : 1);
+    }
+    out.push({ ...b, color, volMA, vr, up, down, cross, mark,
+      chg: prev ? 100 * (b.c - prev) / prev : 0,
+      gtgd: b.c * b.v / 1e6 });
+  }
+  return out;
+}
+
+async function load(sym) {
+  symbol = sym.toUpperCase().trim();
+  if (!symbol) return;
+  input.value = symbol;
+  const url = new URL(location.href);
+  url.searchParams.set("symbol", symbol);
+  history.replaceState(null, "", url);
+  statusEl.className = "";
+  statusEl.textContent = "Đang tải " + symbol + " từ VNDirect…";
+  const now = Math.floor(Date.now() / 1000);
+  const qs = new URLSearchParams({ symbol, resolution: "D",
+    from: String(now - 900 * 86400), to: String(now) });
+  try {
+    const r = await fetch(HISTORY_URL + "?" + qs.toString());
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (d.s !== "ok" || !d.t || !d.t.length) {
+      throw new Error("Không có dữ liệu cho mã " + symbol);
+    }
+    const raw = d.t.map((ts, i) => ({
+      date: new Date(ts * 1000).toISOString().slice(0, 10),
+      o: d.o[i], h: d.h[i], l: d.l[i], c: d.c[i], v: Number(d.v[i]) || 0
+    })).filter(b => isFinite(b.c) && isFinite(b.h) && isFinite(b.l));
+    if (!raw.length) throw new Error("Dữ liệu rỗng cho mã " + symbol);
+    bars = analyse(raw);
+    hover = -1;
+    applyRange(rangeBars);
+    const last = bars[bars.length - 1];
+    statusEl.textContent = "Nguồn: VNDirect (dchart-api) · Dữ liệu mới nhất: " +
+      last.date.split("-").reverse().join("/") + " · " + bars.length + " phiên";
+    draw();
+  } catch (e) {
+    bars = [];
+    statusEl.className = "error";
+    statusEl.textContent = "Lỗi tải dữ liệu " + symbol + ": " + e.message +
+      ". Kiểm tra lại mã hoặc thử lại sau.";
+    draw();
+  }
+}
+
+function applyRange(n) {
+  rangeBars = n;
+  viewCount = n === 0 ? bars.length : Math.min(n, bars.length || n);
+  viewStart = Math.max(0, bars.length - viewCount);
+  document.querySelectorAll("#ranges button").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.dataset.bars) === n);
+  });
+}
+
+function resize() {
+  const headerH = document.querySelector("header").offsetHeight;
+  const h = Math.max(420, window.innerHeight - headerH);
+  const w = document.getElementById("chartWrap").clientWidth;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.style.height = h + "px";
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+
+function draw() {
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  if (!bars.length) {
+    ctx.fillStyle = COLORS.dim;
+    ctx.font = "14px Arial";
+    ctx.fillText("Chưa có dữ liệu để vẽ.", 12, 30);
+    return;
+  }
+  const right = 58, left = 6;
+  const plotW = W - left - right;
+  const narrow = W < 640;
+  const infoH = narrow ? 34 : 20;
+  const monthH = 18;
+  const volH = Math.round(H * 0.20);
+  const priceTop = 6;
+  const priceH = H - priceTop - monthH - infoH - volH - 8;
+  const priceBot = priceTop + priceH;
+  const infoTop = priceBot + monthH;
+  const volTop = infoTop + infoH;
+  const volBot = volTop + volH;
+
+  viewCount = Math.max(10, Math.min(viewCount, bars.length));
+  viewStart = Math.max(0, Math.min(viewStart, bars.length - viewCount));
+  const i0 = Math.floor(viewStart);
+  const i1 = Math.min(bars.length - 1, Math.ceil(viewStart + viewCount));
+  const step = plotW / viewCount;
+  const x = i => left + (i - viewStart + 0.5) * step;
+
+  let pMin = Infinity, pMax = -Infinity, vMax = 0;
+  for (let i = i0; i <= i1; i++) {
+    pMin = Math.min(pMin, bars[i].l);
+    pMax = Math.max(pMax, bars[i].h);
+    vMax = Math.max(vMax, bars[i].v, bars[i].volMA || 0);
+  }
+  const pad = (pMax - pMin) * 0.06 || 1;
+  pMin -= pad; pMax += pad;
+  vMax *= 1.18;
+  const yP = p => priceTop + (pMax - p) / (pMax - pMin) * priceH;
+  const yV = v => volBot - v / vMax * volH;
+
+  // Grid + right price scale
+  ctx.font = "11px Arial";
+  ctx.textBaseline = "middle";
+  const ticks = 8;
+  for (let t = 0; t <= ticks; t++) {
+    const p = pMin + (pMax - pMin) * t / ticks;
+    const y = yP(p);
+    ctx.strokeStyle = COLORS.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + plotW, y); ctx.stroke();
+    ctx.fillStyle = COLORS.text;
+    ctx.textAlign = "left";
+    ctx.fillText(fmtPrice(p), left + plotW + 6, y);
+  }
+  // Volume grid + scale
+  [0, 0.5, 1].forEach(f => {
+    const v = vMax * f / 1.18, y = yV(v);
+    ctx.strokeStyle = COLORS.grid;
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + plotW, y); ctx.stroke();
+    ctx.fillStyle = COLORS.text;
+    ctx.textAlign = "left";
+    ctx.fillText(fmtVolAxis(v), left + plotW + 6, y);
+  });
+  // Vertical grid + month labels
+  ctx.textAlign = "center";
+  let lastMonth = "";
+  for (let i = i0; i <= i1; i++) {
+    const ym = bars[i].date.slice(0, 7);
+    if (ym !== lastMonth) {
+      lastMonth = ym;
+      const xx = x(i);
+      if (xx > left + 14 && xx < left + plotW - 10) {
+        ctx.strokeStyle = "#222";
+        ctx.beginPath(); ctx.moveTo(xx, priceTop); ctx.lineTo(xx, volBot); ctx.stroke();
+        const m = Number(bars[i].date.slice(5, 7));
+        const label = m === 1 ? bars[i].date.slice(0, 4) : MONTHS[m - 1];
+        ctx.fillStyle = COLORS.text;
+        ctx.fillText(label, xx, priceBot + monthH / 2);
+      }
+    }
+  }
+
+  const barW = Math.max(1, Math.min(3, step * 0.55));
+  const tick = Math.max(2, Math.min(7, step * 0.42));
+  // Price bars (AmiBroker styleBar: left tick = Close, right tick = Close)
+  ctx.lineCap = "butt";
+  for (let i = i0; i <= i1; i++) {
+    const b = bars[i], xx = x(i);
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = barW;
+    ctx.beginPath();
+    ctx.moveTo(xx, yP(b.h)); ctx.lineTo(xx, yP(b.l));
+    ctx.moveTo(xx - tick, yP(b.c)); ctx.lineTo(xx + tick, yP(b.c));
+    ctx.stroke();
+  }
+  // Volume histogram
+  const colW = Math.max(1, Math.min(9, step * 0.72));
+  for (let i = i0; i <= i1; i++) {
+    const b = bars[i], xx = x(i);
+    ctx.fillStyle = b.color;
+    ctx.fillRect(xx - colW / 2, yV(b.v), colW, volBot - yV(b.v));
+  }
+  // VolMA20
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let started = false;
+  for (let i = i0; i <= i1; i++) {
+    if (!bars[i].volMA) continue;
+    const xx = x(i), yy = yV(bars[i].volMA);
+    if (!started) { ctx.moveTo(xx, yy); started = true; }
+    else ctx.lineTo(xx, yy);
+  }
+  ctx.stroke();
+  // Cross arrows at volume pane top
+  for (let i = i0; i <= i1; i++) {
+    const b = bars[i];
+    if (!b.cross) continue;
+    const xx = x(i), yy = volTop + 8, s = 5;
+    ctx.fillStyle = b.cross > 0 ? COLORS.green : COLORS.red;
+    ctx.beginPath();
+    if (b.cross > 0) {
+      ctx.moveTo(xx, yy - s); ctx.lineTo(xx - s, yy + s); ctx.lineTo(xx + s, yy + s);
+    } else {
+      ctx.moveTo(xx, yy + s); ctx.lineTo(xx - s, yy - s); ctx.lineTo(xx + s, yy - s);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  // Explosion markers above volume
+  for (let i = i0; i <= i1; i++) {
+    const b = bars[i];
+    if (!b.mark) continue;
+    const xx = x(i), yy = Math.max(volTop + 16, yV(b.v) - 14), s = 6;
+    ctx.lineWidth = 2;
+    if (b.mark === 1) {
+      ctx.strokeStyle = b.color;
+      ctx.strokeRect(xx - s, yy - s, s * 2, s * 2);
+    } else if (b.mark === 2) {
+      ctx.strokeStyle = b.color;
+      ctx.beginPath();
+      ctx.moveTo(xx, yy - s); ctx.lineTo(xx - s, yy + s); ctx.lineTo(xx + s, yy + s);
+      ctx.closePath(); ctx.stroke();
+    } else {
+      ctx.fillStyle = COLORS.red;
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const ang = -Math.PI / 2 + k * Math.PI / 5;
+        const rad = k % 2 === 0 ? s + 2 : (s + 2) * 0.45;
+        const px = xx + Math.cos(ang) * rad, py = yy + Math.sin(ang) * rad;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  const cur = bars[hover >= 0 && hover < bars.length ? hover : bars.length - 1];
+  const curIdx = hover >= 0 && hover < bars.length ? hover : bars.length - 1;
+
+  // Crosshair
+  if (hover >= i0 && hover <= i1) {
+    const xx = x(hover);
+    ctx.strokeStyle = "#666";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(xx, priceTop); ctx.lineTo(xx, volBot); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Price title (top-left)
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 13px Arial";
+  const dmy = cur.date.split("-").reverse().join("/");
+  ctx.fillText(symbol + " - Daily " + dmy, left + 4, priceTop + 2);
+  ctx.font = "12px Arial";
+  ctx.fillText("High: " + fmtPrice(cur.h) + "  |  Low: " + fmtPrice(cur.l) +
+    "  |  Close: " + fmtPrice(cur.c), left + 4, priceTop + 19);
+  ctx.fillStyle = cur.chg > 0 ? COLORS.green : (cur.chg < 0 ? COLORS.red : COLORS.yellow);
+  ctx.fillText("Change: " + (cur.chg >= 0 ? "+" : "") + fmt(cur.chg, 2) + "%",
+    left + 4, priceTop + 35);
+
+  // Last close tag on right scale
+  const last = bars[bars.length - 1];
+  const tagY = Math.max(priceTop + 9, Math.min(priceBot - 9, yP(last.c)));
+  ctx.fillStyle = last.color === COLORS.yellow ? "#8a8a00" : last.color;
+  ctx.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
+  ctx.fillStyle = "#000";
+  ctx.font = "bold 11px Arial";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(fmtPrice(last.c), left + plotW + right / 2, tagY);
+
+  // Volume info line (wraps/shrinks on mobile, never overflows)
+  const info = symbol + " - Volume = " + fmtInt(cur.v) + ", Vol MA20" +
+    " | Up: " + cur.up + " | Down: " + cur.down +
+    " | VR: " + (cur.vr === null ? "-" : fmt(cur.vr, 2)) +
+    " | GTGD: " + fmt(cur.gtgd, 2) + " Ty" +
+    " = " + (cur.volMA ? fmtInt(cur.volMA) : "-");
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#fff";
+  let fs = narrow ? 11 : 12;
+  ctx.font = fs + "px Arial";
+  const avail = plotW - 4;
+  if (ctx.measureText(info).width <= avail) {
+    ctx.fillText(info, left + 4, infoTop + 3);
+  } else {
+    const mid = info.indexOf(" | VR:");
+    const line1 = info.slice(0, mid), line2 = info.slice(mid + 3);
+    while (fs > 9 && Math.max(ctx.measureText(line1).width,
+        ctx.measureText(line2).width) > avail) {
+      fs--; ctx.font = fs + "px Arial";
+    }
+    ctx.fillText(line1, left + 4, infoTop + 1);
+    ctx.fillText(line2, left + 4, infoTop + 1 + fs + 2);
+  }
+  // Volume/VolMA tags on right
+  ctx.font = "10px Arial";
+  ctx.textAlign = "left";
+  ctx.fillStyle = COLORS.green;
+  ctx.fillText(fmtVolAxis(cur.v), left + plotW + 6, volBot - 22);
+  ctx.fillStyle = "#fff";
+  if (cur.volMA) ctx.fillText(fmtVolAxis(cur.volMA), left + plotW + 6, volBot - 10);
+  void curIdx;
+}
+
+// ---- controls ----
+const chipsEl = document.getElementById("chips");
+QUICK.forEach(s => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = s;
+  b.onclick = () => load(s);
+  chipsEl.appendChild(b);
+});
+const rangesEl = document.getElementById("ranges");
+RANGES.forEach(([label, n]) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = label; b.dataset.bars = n;
+  b.onclick = () => { applyRange(n); draw(); };
+  rangesEl.appendChild(b);
+});
+document.getElementById("go").onclick = () => load(input.value);
+input.addEventListener("keydown", e => { if (e.key === "Enter") load(input.value); });
+
+// ---- pan / zoom / crosshair ----
+const pointers = new Map();
+let dragX = null, dragStart = 0, pinchDist = 0, pinchCount = 0, pinchStart = 0;
+function posToIndex(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  const plotW = rect.width - 6 - 58;
+  const frac = (clientX - rect.left - 6) / plotW;
+  return viewStart + frac * viewCount - 0.5;
+}
+canvas.addEventListener("pointerdown", e => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, e.clientX);
+  if (pointers.size === 1) { dragX = e.clientX; dragStart = viewStart; }
+  if (pointers.size === 2) {
+    const xs = [...pointers.values()];
+    pinchDist = Math.abs(xs[0] - xs[1]);
+    pinchCount = viewCount; pinchStart = viewStart;
+  }
+});
+canvas.addEventListener("pointermove", e => {
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, e.clientX);
+  if (pointers.size === 2 && pinchDist > 0) {
+    const xs = [...pointers.values()];
+    const d = Math.abs(xs[0] - xs[1]);
+    if (d > 0) {
+      const center = pinchStart + pinchCount / 2;
+      viewCount = Math.max(20, Math.min(bars.length, pinchCount * pinchDist / d));
+      viewStart = center - viewCount / 2;
+      draw();
+    }
+    return;
+  }
+  if (dragX !== null && pointers.size === 1) {
+    const rect = canvas.getBoundingClientRect();
+    const plotW = rect.width - 6 - 58;
+    viewStart = dragStart - (e.clientX - dragX) / plotW * viewCount;
+    draw();
+    return;
+  }
+  const idx = Math.round(posToIndex(e.clientX));
+  hover = idx >= 0 && idx < bars.length ? idx : -1;
+  draw();
+});
+function endPointer(e) {
+  pointers.delete(e.pointerId);
+  if (pointers.size === 0) dragX = null;
+  if (pointers.size < 2) pinchDist = 0;
+}
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+canvas.addEventListener("pointerleave", () => { hover = -1; draw(); });
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const idx = posToIndex(e.clientX);
+  const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+  const newCount = Math.max(20, Math.min(bars.length, viewCount * factor));
+  viewStart = idx - (idx - viewStart) * newCount / viewCount;
+  viewCount = newCount;
+  draw();
+}, { passive: false });
+window.addEventListener("keydown", e => {
+  if (document.activeElement === input) return;
+  if (e.key === "+" || e.key === "=") { viewCount = Math.max(20, viewCount / 1.2); draw(); }
+  if (e.key === "-") { viewCount = Math.min(bars.length, viewCount * 1.2); draw(); }
+});
+window.addEventListener("resize", resize);
+
+const startSymbol = (new URLSearchParams(location.search).get("symbol") || "GVR")
+  .toUpperCase();
+resize();
+load(startSymbol);
+</script>
+</body>
+</html>
