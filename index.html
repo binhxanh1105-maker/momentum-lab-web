@@ -22,11 +22,37 @@
   .ranges { display: flex; flex-wrap: wrap; gap: 4px; }
   #status { display: none; width: 100%; font-size: 12px; }
   #status.error { display: block; color: #ff6060; }
-  #chartWrap { position: relative; width: 100%; }
+  #layout { display: flex; align-items: stretch; }
+  #chartWrap { position: relative; flex: 1 1 auto; min-width: 0; }
   canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
+  /* RS Heatmap: rightmost column, 6 x 10, click a cell to load it. */
+  #heatmap { flex: 0 0 360px; width: 360px; display: grid;
+    grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(10, 1fr);
+    gap: 2px; padding: 2px; background: #000; }
+  #heatmap .cell { position: relative; border: 0; border-radius: 4px;
+    color: #000; cursor: pointer; padding: 2px; min-height: 0;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; font-family: Tahoma, Arial, sans-serif; }
+  #heatmap .cell:hover { filter: brightness(1.35); }
+  #heatmap .cell.selected { box-shadow: inset 0 0 0 3px #fff; }
+  #heatmap .cell .sym { font-weight: 700; font-size: 15px; line-height: 1.15; }
+  #heatmap .cell .rs { font-size: 11px; line-height: 1.15; white-space: nowrap; }
+  #heatmap .cell .vol { position: absolute; top: 2px; left: 5px;
+    color: #ffff00; font-weight: 700; font-size: 12px; }
+  #heatmap .cell .shift { position: absolute; top: 2px; right: 4px;
+    font-weight: 700; font-size: 10px; }
+  #heatmap .empty { grid-column: 1 / -1; grid-row: 1 / -1;
+    display: flex; align-items: center; justify-content: center;
+    color: #999; font-size: 14px; text-align: center; padding: 16px; }
+  @media (max-width: 900px) {
+    #layout { flex-direction: column; }
+    #heatmap { flex: none; width: 100%;
+      grid-template-rows: repeat(10, minmax(52px, auto)); }
+  }
   @media (max-width: 640px) {
     header .brand { font-size: 16px; }
     button { padding: 5px 7px; font-size: 13px; }
+    #heatmap .cell .sym { font-size: 14px; }
   }
 </style>
 </head>
@@ -38,7 +64,10 @@
   <span class="brand">MomentumLab</span>
   <div id="status"></div>
 </header>
-<div id="chartWrap"><canvas id="chart"></canvas></div>
+<div id="layout">
+  <div id="chartWrap"><canvas id="chart"></canvas></div>
+  <aside id="heatmap" aria-label="RS Heatmap"><div class="empty">chưa có dữ liệu heatmap</div></aside>
+</div>
 
 <script>
 "use strict";
@@ -61,6 +90,42 @@ let viewCount = 260;  // bar slots across full plot width (incl. right blank)
 let hover = -1;       // hovered bar index, -1 = last bar
 let rangeBars = 260;
 let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
+let heatmapData = null;  // [{s,rs,v,shift} x60] from data/rs-latest.json
+
+// RS Heatmap board (right column): rank 1-10 magenta, 11-30 bright
+// green, 31-60 red; click a cell to load that ticker on the chart.
+function renderHeatmap() {
+  const board = document.getElementById("heatmap");
+  if (!board) return;
+  if (!Array.isArray(heatmapData) || !heatmapData.length) {
+    board.innerHTML = '<div class="empty">chưa có dữ liệu heatmap</div>';
+    return;
+  }
+  board.innerHTML = "";
+  heatmapData.slice(0, 60).forEach((cell, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cell" + (cell.s === symbol ? " selected" : "");
+    btn.style.background = i < 10 ? "#ff00ff" : i < 30 ? "#00e600" : "#ff2020";
+    btn.title = cell.s;
+    if (cell.v) {
+      const v = document.createElement("span");
+      v.className = "vol"; v.textContent = "V"; btn.appendChild(v);
+    }
+    if (cell.shift) {
+      const sh = document.createElement("span");
+      sh.className = "shift"; sh.textContent = cell.shift; btn.appendChild(sh);
+    }
+    const sym = document.createElement("span");
+    sym.className = "sym"; sym.textContent = cell.s; btn.appendChild(sym);
+    const rs = document.createElement("span");
+    rs.className = "rs";
+    rs.textContent = "RS: " + Number(cell.rs).toFixed(2);
+    btn.appendChild(rs);
+    btn.addEventListener("click", () => { load(cell.s, false); });
+    board.appendChild(btn);
+  });
+}
 // Pane height fractions [Price, Short, Long, Momentum, Volume];
 // drag dividers to resize, persisted in localStorage, dblclick resets.
 const PANE_DEFAULTS = [0.36, 0.13, 0.13, 0.15, 0.23];
@@ -241,6 +306,10 @@ async function loadRS(sym) {
       { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const d = await r.json();
+    if (d && Array.isArray(d.heatmap) && d.heatmap.length) {
+      heatmapData = d.heatmap;
+      renderHeatmap();
+    }
     const entry = d && d.rs ? d.rs[sym] : null;
     if (!d.date || !Array.isArray(entry)) return;
     if (!rsByDate) rsByDate = new Map();
@@ -259,6 +328,7 @@ async function load(sym, isRefresh) {
   const sameSymbol = target === symbol && bars.length > 0;
   symbol = target;
   input.value = symbol;
+  renderHeatmap();  // move the selected-cell outline to the new ticker
   const url = new URL(location.href);
   url.searchParams.set("symbol", symbol);
   history.replaceState(null, "", url);
