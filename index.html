@@ -3,46 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Momentum Lab — Xem cổ phiếu</title>
+<title>MomentumLab — Xem cổ phiếu</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #000; color: #e8e8e8;
     font-family: Arial, Helvetica, sans-serif; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
     padding: 8px 10px; background: #0a0a0a; border-bottom: 1px solid #333; }
-  header .brand { font-weight: bold; margin-right: 6px; white-space: nowrap; }
+  header .brand { margin-left: auto; white-space: nowrap; color: #fff;
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    font-size: 21px; font-weight: 800; letter-spacing: 0.5px; }
   #symbol { width: 92px; padding: 6px 8px; font-size: 16px; text-transform: uppercase;
     background: #111; color: #fff; border: 1px solid #555; border-radius: 4px; }
   button { padding: 6px 10px; font-size: 14px; background: #1a1a1a; color: #e8e8e8;
     border: 1px solid #555; border-radius: 4px; cursor: pointer; }
   button:hover { background: #2a2a2a; }
   button.active { background: #14532d; border-color: #00e600; color: #fff; }
-  .chips, .ranges { display: flex; flex-wrap: wrap; gap: 4px; }
-  #status { width: 100%; font-size: 12px; color: #aaa; min-height: 15px; }
-  #status.error { color: #ff6060; }
+  .ranges { display: flex; flex-wrap: wrap; gap: 4px; }
+  #status { display: none; width: 100%; font-size: 12px; }
+  #status.error { display: block; color: #ff6060; }
   #chartWrap { position: relative; width: 100%; }
   canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
   @media (max-width: 640px) {
-    header .brand { display: none; }
+    header .brand { font-size: 16px; }
     button { padding: 5px 7px; font-size: 13px; }
   }
 </style>
 </head>
 <body>
 <header>
-  <span class="brand">Momentum Lab</span>
   <input id="symbol" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Mã cổ phiếu">
   <button id="go" type="button">Xem</button>
-  <span class="chips" id="chips"></span>
   <span class="ranges" id="ranges"></span>
-  <div id="status">Đang tải dữ liệu…</div>
+  <span class="brand">MomentumLab</span>
+  <div id="status"></div>
 </header>
 <div id="chartWrap"><canvas id="chart"></canvas></div>
 
 <script>
 "use strict";
 const HISTORY_URL = "https://dchart-api.vndirect.com.vn/dchart/history";
-const QUICK = ["GVR", "HPG", "FPT", "VCB", "MWG", "SSI", "VND", "TCB"];
 const RANGES = [["3T", 66], ["6T", 132], ["1N", 260], ["Toàn bộ", 0]];
 const COLORS = { purple: "#c000c0", cyan: "#00d5e8", green: "#00e600",
   red: "#ff2020", yellow: "#ffff00", grid: "#333333", text: "#e8e8e8",
@@ -126,7 +126,6 @@ const REFRESH_MS = 5 * 60 * 1000;
 // from 2013-01-02; VNDirect has no data before 2013-01-02).
 const HISTORY_FROM = 631152000; // 1990-01-01 UTC
 
-function dmy(iso) { return iso.split("-").reverse().join("/"); }
 function clockNow() {
   return new Date().toLocaleTimeString("vi-VN", { hour12: false });
 }
@@ -143,7 +142,7 @@ async function load(sym, isRefresh) {
   history.replaceState(null, "", url);
   if (!isRefresh) {
     statusEl.className = "";
-    statusEl.textContent = "Đang tải toàn bộ lịch sử " + symbol + " từ VNDirect…";
+    statusEl.textContent = "";
   }
   const now = Math.floor(Date.now() / 1000);
   const qs = new URLSearchParams({ symbol, resolution: "D",
@@ -177,14 +176,9 @@ async function load(sym, isRefresh) {
       hover = -1;
       applyRange(rangeBars);
     }
-    const first = bars[0], last = bars[bars.length - 1];
     statusEl.className = "";
-    statusEl.textContent = "Nguồn: VNDirect (dchart-api) · " + bars.length +
-      " phiên · từ " + dmy(first.date) + " đến " + dmy(last.date) +
-      " · Cập nhật lúc " + clockNow() + " · tự làm mới 5 phút/lần" +
-      (first.date <= "2013-01-02"
-        ? " · Lưu ý: nguồn VNDirect không có dữ liệu trước 02/01/2013" : "");
-    draw();
+    statusEl.textContent = "";
+    resize();
   } catch (e) {
     statusEl.className = "error";
     if (isRefresh && sameSymbol) {
@@ -195,8 +189,8 @@ async function load(sym, isRefresh) {
       bars = [];
       statusEl.textContent = "Lỗi tải dữ liệu " + symbol + ": " + e.message +
         ". Kiểm tra lại mã hoặc thử lại sau.";
-      draw();
     }
+    resize();
   } finally {
     loading = false;
   }
@@ -465,13 +459,6 @@ function draw() {
 }
 
 // ---- controls ----
-const chipsEl = document.getElementById("chips");
-QUICK.forEach(s => {
-  const b = document.createElement("button");
-  b.type = "button"; b.textContent = s;
-  b.onclick = () => load(s);
-  chipsEl.appendChild(b);
-});
 const rangesEl = document.getElementById("ranges");
 RANGES.forEach(([label, n]) => {
   const b = document.createElement("button");
