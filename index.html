@@ -517,20 +517,18 @@ function draw() {
     ctx.font = "10px Arial";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
+    // Grid lines only: no 0/50/100 numbers on the right scale. The sole
+    // right-scale label is the current-value tag drawn below.
     [0, 50, 100].forEach(v => {
       ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(left + plotW, y(v)); ctx.stroke();
-      ctx.fillStyle = COLORS.text;
-      ctx.fillText(String(v), left + plotW + 6, y(v));
     });
     if (opts && opts.dashed) {
       ctx.strokeStyle = COLORS.grey40;
       ctx.setLineDash([5, 4]);
       opts.dashed.forEach(v => {
         ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(left + plotW, y(v)); ctx.stroke();
-        ctx.fillStyle = COLORS.dim;
-        ctx.fillText(String(v), left + plotW + 6, y(v));
       });
       ctx.setLineDash([]);
     }
@@ -566,6 +564,29 @@ function draw() {
       ctx.font = "12px Arial";
       ctx.textAlign = "center";
       ctx.fillText(opts.emptyText, left + plotW / 2, top + h / 2 - 6);
+      ctx.textAlign = "left";
+    }
+    // Current-value tag on the right scale, like the last-close tag on
+    // the price pane: coloured box at the latest bar's value height,
+    // clamped inside the pane. No tag when the value is Null.
+    const lastIdx = bars.length - 1;
+    const lastVal = valueAt(lastIdx);
+    if (lastVal !== null && lastVal !== undefined && isFinite(lastVal)) {
+      const bg = colorAt(lastIdx);
+      const tagY = Math.max(top + 9, Math.min(bot - 9, y(lastVal)));
+      ctx.fillStyle = bg;
+      ctx.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
+      // Black text on bright bands, white on dark ones (purple/blue/red).
+      const hex = bg.replace("#", "");
+      const lum = (0.299 * parseInt(hex.slice(0, 2), 16) +
+        0.587 * parseInt(hex.slice(2, 4), 16) +
+        0.114 * parseInt(hex.slice(4, 6), 16)) / 255;
+      ctx.fillStyle = lum > 0.45 ? "#000" : "#fff";
+      ctx.font = "bold 11px Arial";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(fmt(lastVal, opts && opts.dec ? 2 : 0),
+        left + plotW + right / 2, tagY);
       ctx.textAlign = "left";
     }
     return y;
