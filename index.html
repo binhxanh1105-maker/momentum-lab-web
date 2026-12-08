@@ -47,11 +47,10 @@
   .choGrid .cell .sym { font-weight: 700; font-size: 13px; line-height: 1.15; }
   .choGrid .cell .chg { font-size: 11px; line-height: 1.15; white-space: nowrap; }
   .choGrid .cell .h10 { font-size: 9px; line-height: 1.15; white-space: nowrap; }
-  .choGrid .empty, .choGrid .downtrend { grid-column: 1 / -1;
+  .choGrid .empty { grid-column: 1 / -1;
     display: flex; align-items: center; justify-content: center;
     font-size: 13px; text-align: center; padding: 16px 8px; }
   .choGrid .empty { color: #999; }
-  .choGrid .downtrend { color: #ff2020; font-weight: 700; }
   #heatmapWrap { flex: 0 0 360px; width: 360px; }
   #heatmap { flex: 1 1 auto; min-height: 0; display: grid;
     grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(10, 1fr);
@@ -136,25 +135,16 @@ let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
 let heatmapData = null;  // [{s,rs,v,shift} x60] from data/rs-latest.json
 let choMua1Data = null;  // [{s,chg,h10}] from data/rs-latest.json
 let choMua2Data = null;  // [{s,chg}] from data/rs-latest.json
-let marketUp = null;     // VNINDEX EMA8 > EMA20, from data/rs-latest.json
 
 // Cho mua boards (middle column): grey cards, magenta when chg >= 6%,
-// click a card to load that ticker. Market downtrend replaces both
-// boards with the red warning line from Van's AFL.
+// click a card to load that ticker. No MarketUp gate (Van 2026-12-09):
+// cards always show when data exists.
 function renderChoMua() {
   [["choMua1", choMua1Data, true], ["choMua2", choMua2Data, false]]
   .forEach(([id, data, showH10]) => {
     const board = document.getElementById(id);
     if (!board) return;
     board.innerHTML = "";
-    if (marketUp === false) {
-      const div = document.createElement("div");
-      div.className = "downtrend";
-      div.textContent =
-        "MARKET DOWNTREND - TẠM DỪNG QUÉT CÁC ĐIỀU KIỆN MUA";
-      board.appendChild(div);
-      return;
-    }
     if (!Array.isArray(data)) {
       const div = document.createElement("div");
       div.className = "empty";
@@ -411,11 +401,9 @@ async function loadRS(sym) {
       heatmapData = d.heatmap;
       renderHeatmap();
     }
-    if (d && (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2) ||
-              typeof d.market_up === "boolean")) {
+    if (d && (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2))) {
       if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
       if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
-      if (typeof d.market_up === "boolean") marketUp = d.market_up;
       renderChoMua();
     }
     const entry = d && d.rs ? d.rs[sym] : null;

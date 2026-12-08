@@ -23,7 +23,7 @@ MA(V,20)*1.5; shift UP/DN when the ticker's rank group (1-10/11-30/
 31-60) improves or worsens vs the previous heatmap.
 
 Cho mua 1 = "Minervini Dashboard - 5 Filters (Add 10-Day Peak)"
-(M5F_): MarketUp (VNINDEX EMA8>EMA20), Liquidity C>=4.5 &
+(M5F_): Liquidity C>=4.5 &
 MA(V,10)>=40000, TrendUp EMA8>EMA22, InBase (HHV/LLV 5 or 13,
 depth<=22%), ConfirmBreak H >= prev HHV * 1.005, RS > 80,
 StrongVol U/D 19 > 1, ZScore breadth < 1, Resistance room >= 10%
@@ -34,12 +34,15 @@ percentile over Van's 364-ticker universe computed in this run
 like an empty cache); Foreign above10/under10 -> breadth counted
 from this scan (3-char tickers vs their own MA(C,10)).
 
-Cho mua 2 = "Minervini Dashboard - 5 Filters" (MMDash_): MarketUp,
-turnover MA(C*V,20)*1000 >= 5*100000000 (kept exactly as coded;
+Cho mua 2 = "Minervini Dashboard - 5 Filters" (MMDash_): turnover MA(C*V,20)*1000 >= 5*100000000 (kept exactly as coded;
 that is 0.5 ty VND, not the 5 ty in the AFL comment), StrongVol
 U/D 15 > 0.95, TrendUp EMA8>EMA20, Momentum RS_Line > 70.
 cond_Res is computed in the AFL but NOT in the final save condition,
 so it is not applied here either. Sorted by chg% desc, max 60.
+
+Per Van 2026-12-09 the MarketUp gate (VNINDEX EMA8>EMA20) is NOT
+applied to either board; market_up is still recorded in the JSON
+for reference only. The ZScore breadth gate in Cho mua 1 remains.
 """
 
 import json
@@ -253,20 +256,23 @@ def breadth_zscore_pass(histories):
 def build_cho_mua(histories, rs_long):
     """Cho mua 1 (M5F_) and Cho mua 2 (MMDash_) boards.
 
-    Returns (cho_mua_1, cho_mua_2, market_up). Raises on VNINDEX
-    fetch failure so the caller keeps the previous boards.
+    Returns (cho_mua_1, cho_mua_2, market_up). MarketUp is recorded
+    for reference only and does not gate either board (Van 2026-12-09);
+    a VNINDEX fetch failure leaves market_up=None, boards still build.
     """
+    market_up = None
     index_bars = fetch_recent("VNINDEX")
-    if not index_bars or len(index_bars) < 20:
-        raise RuntimeError("VNINDEX fetch failed")
-    idx_days = sorted(index_bars)
-    idx_closes = [index_bars[d][3] for d in idx_days]
-    market_up = ema_last(idx_closes, 8) > ema_last(idx_closes, 20)
-    print(f"VNINDEX {idx_days[-1]} close={idx_closes[-1]} "
-          f"EMA8={ema_last(idx_closes, 8):.2f} "
-          f"EMA20={ema_last(idx_closes, 20):.2f} market_up={market_up}")
-    if not market_up:
-        return [], [], False
+    if index_bars and len(index_bars) >= 20:
+        idx_days = sorted(index_bars)
+        idx_closes = [index_bars[d][3] for d in idx_days]
+        market_up = ema_last(idx_closes, 8) > ema_last(idx_closes, 20)
+        print(f"VNINDEX {idx_days[-1]} close={idx_closes[-1]} "
+              f"EMA8={ema_last(idx_closes, 8):.2f} "
+              f"EMA20={ema_last(idx_closes, 20):.2f} market_up={market_up} "
+              "(reference only, not a gate)")
+    else:
+        print("WARNING: VNINDEX fetch failed; market_up=None, "
+              "cho mua boards still computed.", file=sys.stderr)
 
     z_pass, z_val = breadth_zscore_pass(histories)
     print(f"Breadth Z={z_val if z_val is None else round(z_val, 3)} "
@@ -328,7 +334,7 @@ def build_cho_mua(histories, rs_long):
 
     cho1.sort(key=lambda x: x["chg"], reverse=True)
     cho2.sort(key=lambda x: x["chg"], reverse=True)
-    return cho1[:60], cho2[:60], True
+    return cho1[:60], cho2[:60], market_up
 
 
 def main():
