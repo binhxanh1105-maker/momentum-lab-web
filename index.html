@@ -83,6 +83,12 @@ function savePaneFractions() {
       JSON.stringify(paneFractions));
   } catch (e) { /* storage unavailable: resize still works this session */ }
 }
+// Blank space right of the last bar (AmiBroker-style), as a fraction of
+// plot width before the price scale; narrower on mobile.
+function rightMarginFrac(w) { return w < 640 ? 0.08 : 0.13; }
+function barAreaWidth(plotW, canvasW) {
+  return plotW * (1 - rightMarginFrac(canvasW));
+}
 
 function fmt(n, dec) {
   return Number(n).toLocaleString("en-US",
@@ -366,7 +372,7 @@ function draw() {
   viewStart = Math.max(0, Math.min(viewStart, bars.length - viewCount));
   const i0 = Math.floor(viewStart);
   const i1 = Math.min(bars.length - 1, Math.ceil(viewStart + viewCount));
-  const step = plotW / viewCount;
+  const step = barAreaWidth(plotW, W) / viewCount;
   const x = i => left + (i - viewStart + 0.5) * step;
 
   let pMin = Infinity, pMax = -Infinity, vMax = 0;
@@ -706,7 +712,7 @@ function dividerAt(clientY) {
 function posToIndex(clientX) {
   const rect = canvas.getBoundingClientRect();
   const plotW = rect.width - 6 - 58;
-  const frac = (clientX - rect.left - 6) / plotW;
+  const frac = (clientX - rect.left - 6) / barAreaWidth(plotW, rect.width);
   return viewStart + frac * viewCount - 0.5;
 }
 canvas.addEventListener("pointerdown", e => {
@@ -754,7 +760,8 @@ canvas.addEventListener("pointermove", e => {
   if (dragX !== null && pointers.size === 1) {
     const rect = canvas.getBoundingClientRect();
     const plotW = rect.width - 6 - 58;
-    viewStart = dragStart - (e.clientX - dragX) / plotW * viewCount;
+    viewStart = dragStart -
+      (e.clientX - dragX) / barAreaWidth(plotW, rect.width) * viewCount;
     draw();
     return;
   }
