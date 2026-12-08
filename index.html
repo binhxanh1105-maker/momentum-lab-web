@@ -61,6 +61,28 @@ let viewCount = 260;  // visible bars
 let hover = -1;       // hovered bar index, -1 = last bar
 let rangeBars = 260;
 let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
+// Pane height fractions [Price, Short, Long, Momentum, Volume];
+// drag dividers to resize, persisted in localStorage, dblclick resets.
+const PANE_DEFAULTS = [0.36, 0.13, 0.13, 0.15, 0.23];
+const PANE_MIN_PX = 40;
+let paneFractions = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("momentumlab-pane-fractions"));
+    if (Array.isArray(saved) && saved.length === 5 &&
+        saved.every(v => isFinite(v) && v > 0)) {
+      const sum = saved.reduce((a, b) => a + b, 0);
+      return saved.map(v => v / sum);
+    }
+  } catch (e) { /* fall through to defaults */ }
+  return PANE_DEFAULTS.slice();
+})();
+let paneLayout = null;  // {panesH, dividers:[y,...]} from last draw
+function savePaneFractions() {
+  try {
+    localStorage.setItem("momentumlab-pane-fractions",
+      JSON.stringify(paneFractions));
+  } catch (e) { /* storage unavailable: resize still works this session */ }
+}
 
 function fmt(n, dec) {
   return Number(n).toLocaleString("en-US",
@@ -325,10 +347,10 @@ function draw() {
   const priceTop = 6;
   // Pane order (Van's AmiBroker layout): Price, Short, Long, Momentum, Volume.
   const panesH = H - priceTop - monthH - infoH - 8;
-  const priceH = Math.round(panesH * 0.36);
-  const shortH = Math.round(panesH * 0.13);
-  const longH = Math.round(panesH * 0.13);
-  const momH = Math.round(panesH * 0.15);
+  const priceH = Math.round(panesH * paneFractions[0]);
+  const shortH = Math.round(panesH * paneFractions[1]);
+  const longH = Math.round(panesH * paneFractions[2]);
+  const momH = Math.round(panesH * paneFractions[3]);
   const volH = panesH - priceH - shortH - longH - momH;
   const priceBot = priceTop + priceH;
   const shortTop = priceBot + 2, shortBot = shortTop + shortH;
@@ -337,6 +359,8 @@ function draw() {
   const infoTop = momBot + 2;
   const volTop = infoTop + infoH;
   const volBot = volTop + volH;
+  paneLayout = { panesH, dividers: [priceBot + 1, shortBot + 1,
+    longBot + 1, (momBot + volTop) / 2] };
 
   viewCount = Math.max(10, Math.min(viewCount, bars.length));
   viewStart = Math.max(0, Math.min(viewStart, bars.length - viewCount));
@@ -579,6 +603,13 @@ function draw() {
     ctx.closePath(); ctx.fill();
   }
 
+  // Draggable pane dividers (subtle line; hit zone is wider, see handlers)
+  ctx.strokeStyle = "#444";
+  ctx.lineWidth = 1;
+  paneLayout.dividers.forEach(y => {
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + plotW, y); ctx.stroke();
+  });
+
   // Crosshair
   if (hover >= i0 && hover <= i1) {
     const xx = x(hover);
@@ -662,6 +693,16 @@ input.addEventListener("keydown", e => { if (e.key === "Enter") load(input.value
 // ---- pan / zoom / crosshair ----
 const pointers = new Map();
 let dragX = null, dragStart = 0, pinchDist = 0, pinchCount = 0, pinchStart = 0;
+let paneDrag = null;  // {idx, startY, fractions} while dragging a divider
+function dividerAt(clientY) {
+  if (!paneLayout) return -1;
+  const rect = canvas.getBoundingClientRect();
+  const y = clientY - rect.top;
+  for (let i = 0; i < paneLayout.dividers.length; i++) {
+    if (Math.abs(y - paneLayout.dividers[i]) <= 9) return i;
+  }
+  return -1;
+}
 function posToIndex(clientX) {
   const rect = canvas.getBoundingClientRect();
   const plotW = rect.width - 6 - 58;
@@ -670,6 +711,13 @@ function posToIndex(clientX) {
 }
 canvas.addEventListener("pointerdown", e => {
   canvas.setPointerCapture(e.pointerId);
+  const div = dividerAt(e.clientY);
+  if (div >= 0 && pointers.size === 0) {
+    paneDrag = { idx: div, startY: e.clientY,
+      fractions: paneFractions.slice() };
+    canvas.style.cursor = "ns-resize";
+    return;  // divider drag must not start chart pan
+  }
   pointers.set(e.pointerId, e.clientX);
   if (pointers.size === 1) { dragX = e.clientX; dragStart = viewStart; }
   if (pointers.size === 2) {
@@ -679,6 +727,18 @@ canvas.addEventListener("pointerdown", e => {
   }
 });
 canvas.addEventListener("pointermove", e => {
+  if (paneDrag && paneLayout) {
+    const i = paneDrag.idx;
+    const minF = PANE_MIN_PX / paneLayout.panesH;
+    let delta = (e.clientY - paneDrag.startY) / paneLayout.panesH;
+    delta = Math.max(minF - paneDrag.fractions[i],
+      Math.min(paneDrag.fractions[i + 1] - minF, delta));
+    paneFractions = paneDrag.fractions.slice();
+    paneFractions[i] += delta;
+    paneFractions[i + 1] -= delta;
+    draw();
+    return;
+  }
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, e.clientX);
   if (pointers.size === 2 && pinchDist > 0) {
     const xs = [...pointers.values()];
@@ -698,17 +758,31 @@ canvas.addEventListener("pointermove", e => {
     draw();
     return;
   }
+  canvas.style.cursor = dividerAt(e.clientY) >= 0 ? "ns-resize" : "crosshair";
   const idx = Math.round(posToIndex(e.clientX));
   hover = idx >= 0 && idx < bars.length ? idx : -1;
   draw();
 });
 function endPointer(e) {
+  if (paneDrag) {
+    paneDrag = null;
+    savePaneFractions();
+    canvas.style.cursor = "crosshair";
+    return;
+  }
   pointers.delete(e.pointerId);
   if (pointers.size === 0) dragX = null;
   if (pointers.size < 2) pinchDist = 0;
 }
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
+canvas.addEventListener("dblclick", e => {
+  if (dividerAt(e.clientY) >= 0) {
+    paneFractions = PANE_DEFAULTS.slice();
+    savePaneFractions();
+    draw();
+  }
+});
 canvas.addEventListener("pointerleave", () => { hover = -1; draw(); });
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
