@@ -1,0 +1,63 @@
+name: Update RS data
+
+on:
+  schedule:
+    - cron: "*/5 2-8 * * 1-5"
+    - cron: "10 9 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-rs
+  cancel-in-progress: false
+
+jobs:
+  update-rs-latest:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/5 2-8 * * 1-5'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install requests
+      - name: Build latest RS snapshot
+        run: python src/build_rs_latest.py
+      - name: Commit RS snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/rs-latest.json
+          if git diff --cached --quiet; then
+            echo "No RS snapshot changes to commit."
+          else
+            git commit -m "Update RS latest snapshot"
+            git push
+          fi
+
+  update-rs-history:
+    if: github.event.schedule == '10 9 * * 1-5'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install requests
+      - name: Build RS Short/Long history
+        run: python src/build_rs.py
+      - name: Commit updated RS history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/rs
+          if git diff --cached --quiet; then
+            echo "No RS history changes to commit."
+          else
+            git commit -m "Update RS Short/Long data"
+            git push
+          fi
