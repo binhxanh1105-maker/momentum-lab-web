@@ -57,7 +57,7 @@ const input = document.getElementById("symbol");
 let symbol = "GVR";
 let bars = [];        // {date,o,h,l,c,v,color,volMA,vr,up,down,cross,mark}
 let viewStart = 0;    // first visible bar index (float for smooth pan)
-let viewCount = 260;  // visible bars
+let viewCount = 260;  // bar slots across full plot width (incl. right blank)
 let hover = -1;       // hovered bar index, -1 = last bar
 let rangeBars = 260;
 let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
@@ -83,11 +83,28 @@ function savePaneFractions() {
       JSON.stringify(paneFractions));
   } catch (e) { /* storage unavailable: resize still works this session */ }
 }
-// Blank space right of the last bar (AmiBroker-style), as a fraction of
-// plot width before the price scale; narrower on mobile.
+// Blank space right of the last bar (AmiBroker-style) exists only while
+// the view touches the latest bar. Model: viewCount counts bar slots
+// across the FULL plot width; slots past the last bar are blank. At the
+// right edge the blank is rightMarginFrac of the width; panning left
+// consumes the blank bar-for-bar (step stays constant) until data fills
+// the whole width, so no dead space remains in history.
 function rightMarginFrac(w) { return w < 640 ? 0.08 : 0.13; }
-function barAreaWidth(plotW, canvasW) {
-  return plotW * (1 - rightMarginFrac(canvasW));
+function maxRightOffset(slots, canvasW) {
+  return slots * rightMarginFrac(canvasW);
+}
+function slotsForBars(n, canvasW) {
+  return n / (1 - rightMarginFrac(canvasW));
+}
+function maxViewStart(canvasW) {
+  return Math.max(0, bars.length - viewCount +
+    maxRightOffset(viewCount, canvasW));
+}
+function clampView(canvasW) {
+  if (!bars.length) return;
+  viewCount = Math.max(10,
+    Math.min(viewCount, slotsForBars(bars.length, canvasW)));
+  viewStart = Math.max(0, Math.min(viewStart, maxViewStart(canvasW)));
 }
 
 function fmt(n, dec) {
@@ -269,13 +286,15 @@ async function load(sym, isRefresh) {
       .sort((a, b) => a.ts - b.ts);
     if (!raw.length) throw new Error("Dữ liệu rỗng cho mã " + symbol);
     const oldLen = bars.length;
-    const wasAtEnd = sameSymbol && viewStart + viewCount >= oldLen - 1;
+    const wasAtEnd = sameSymbol && oldLen > 0 &&
+      viewStart >= oldLen - viewCount +
+        maxRightOffset(viewCount, canvas.clientWidth) - 0.5;
     bars = analyse(raw);
     lastFetchAt = Date.now();
     if (isRefresh && sameSymbol) {
       // Keep the current view; only follow the right edge if user was there.
-      if (rangeBars === 0) { viewCount = bars.length; viewStart = 0; }
-      else if (wasAtEnd) viewStart = Math.max(0, bars.length - viewCount);
+      if (rangeBars === 0) { viewCount = slotsForBars(bars.length, canvas.clientWidth); viewStart = 0; }
+      else if (wasAtEnd) viewStart = maxViewStart(canvas.clientWidth);
       if (hover >= bars.length) hover = -1;
     } else {
       hover = -1;
@@ -316,8 +335,9 @@ document.addEventListener("visibilitychange", () => {
 
 function applyRange(n) {
   rangeBars = n;
-  viewCount = n === 0 ? bars.length : Math.min(n, bars.length || n);
-  viewStart = Math.max(0, bars.length - viewCount);
+  const nBars = n === 0 ? bars.length : Math.min(n, bars.length || n);
+  viewCount = slotsForBars(nBars, canvas.clientWidth || window.innerWidth);
+  viewStart = Math.max(0, bars.length - nBars);
   document.querySelectorAll("#ranges button").forEach(btn => {
     btn.classList.toggle("active", Number(btn.dataset.bars) === n);
   });
@@ -368,11 +388,10 @@ function draw() {
   paneLayout = { panesH, dividers: [priceBot + 1, shortBot + 1,
     longBot + 1, (momBot + volTop) / 2] };
 
-  viewCount = Math.max(10, Math.min(viewCount, bars.length));
-  viewStart = Math.max(0, Math.min(viewStart, bars.length - viewCount));
+  clampView(W);
   const i0 = Math.floor(viewStart);
   const i1 = Math.min(bars.length - 1, Math.ceil(viewStart + viewCount));
-  const step = barAreaWidth(plotW, W) / viewCount;
+  const step = plotW / viewCount;
   const x = i => left + (i - viewStart + 0.5) * step;
 
   let pMin = Infinity, pMax = -Infinity, vMax = 0;
@@ -733,7 +752,7 @@ function dividerAt(clientY) {
 function posToIndex(clientX) {
   const rect = canvas.getBoundingClientRect();
   const plotW = rect.width - 6 - 58;
-  const frac = (clientX - rect.left - 6) / barAreaWidth(plotW, rect.width);
+  const frac = (clientX - rect.left - 6) / plotW;
   return viewStart + frac * viewCount - 0.5;
 }
 canvas.addEventListener("pointerdown", e => {
@@ -772,7 +791,7 @@ canvas.addEventListener("pointermove", e => {
     const d = Math.abs(xs[0] - xs[1]);
     if (d > 0) {
       const center = pinchStart + pinchCount / 2;
-      viewCount = Math.max(20, Math.min(bars.length, pinchCount * pinchDist / d));
+      viewCount = Math.max(20, Math.min(slotsForBars(bars.length, canvas.clientWidth), pinchCount * pinchDist / d));
       viewStart = center - viewCount / 2;
       draw();
     }
@@ -782,7 +801,7 @@ canvas.addEventListener("pointermove", e => {
     const rect = canvas.getBoundingClientRect();
     const plotW = rect.width - 6 - 58;
     viewStart = dragStart -
-      (e.clientX - dragX) / barAreaWidth(plotW, rect.width) * viewCount;
+      (e.clientX - dragX) / plotW * viewCount;
     draw();
     return;
   }
@@ -816,15 +835,21 @@ canvas.addEventListener("wheel", e => {
   e.preventDefault();
   const idx = posToIndex(e.clientX);
   const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
-  const newCount = Math.max(20, Math.min(bars.length, viewCount * factor));
+  const newCount = Math.max(20, Math.min(slotsForBars(bars.length, canvas.clientWidth), viewCount * factor));
   viewStart = idx - (idx - viewStart) * newCount / viewCount;
   viewCount = newCount;
   draw();
 }, { passive: false });
 window.addEventListener("keydown", e => {
   if (document.activeElement === input) return;
-  if (e.key === "+" || e.key === "=") { viewCount = Math.max(20, viewCount / 1.2); draw(); }
-  if (e.key === "-") { viewCount = Math.min(bars.length, viewCount * 1.2); draw(); }
+  if (e.key === "+" || e.key === "=" || e.key === "-") {
+    const atEnd = viewStart >= maxViewStart(canvas.clientWidth) - 0.5;
+    viewCount = e.key === "-"
+      ? Math.min(slotsForBars(bars.length, canvas.clientWidth), viewCount * 1.2)
+      : Math.max(20, viewCount / 1.2);
+    if (atEnd) viewStart = maxViewStart(canvas.clientWidth);
+    draw();
+  }
 });
 window.addEventListener("resize", resize);
 
