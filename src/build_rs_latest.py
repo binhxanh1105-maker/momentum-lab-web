@@ -2,25 +2,48 @@
 """Build latest-session RS Short/Long snapshot for 5-minute updates.
 
 Same formulas/liquidity gate as build_rs.py, but only the newest
-session is ranked, fetching ~600 calendar days per ticker (enough for
-252 sessions + MA10, and to test BarCount > 250 for the heatmap).
+session is ranked, fetching ~1000 calendar days per ticker (enough
+for Momentum PercentRank: 252 raw values each needing Ref(C,-252),
+plus MA10 breadth history).
 Output data/rs-latest.json:
 {"date","updated_at","valid_short","valid_long","rs":{SYM:[short,long]},
- "heatmap":[{"s","rs","v","shift"} x60], "heatmap_date"}
+ "heatmap":[{"s","rs","v","shift"} x60], "heatmap_date",
+ "cho_mua_1":[{"s","chg","h10"}], "cho_mua_2":[{"s","chg"}],
+ "market_up": bool}
 null where a ticker's rank is undefined on that date.
 Fail-visible: >20% universe fetch failures -> exit non-zero, write
-nothing. Heatmap failure keeps the previous heatmap (never an empty
-or partial board) while the RS snapshot still updates.
+nothing. Heatmap / Cho mua scan failure keeps the previous boards
+(never empty or partial boards) while the RS snapshot still updates.
 
-RS Heatmap (Van's AFL, 2026-12-09): all listed tickers, code length
-exactly 3, BarCount > 250, MA(V,20) >= 100000, Close >= 5 (thousand
-VND). RSraw = 2*C/Ref(C,-5) + C/Ref(C,-10) + C/Ref(C,-20) +
-C/Ref(C,-30). Top 60 by RSraw; v=1 if last Volume >= MA(V,20)*1.5;
-shift UP/DN when the ticker's rank group (1-10/11-30/31-60) improves
-or worsens vs the previous heatmap in the old rs-latest.json.
+RS Heatmap "Top 60 co phieu manh" (Van's AFL, 2026-12-09): all listed
+tickers, code length exactly 3, BarCount > 250, MA(V,20) >= 100000,
+Close >= 5 (thousand VND). RSraw = 2*C/Ref(C,-5) + C/Ref(C,-10) +
+C/Ref(C,-20) + C/Ref(C,-30). Top 60 by RSraw; v=1 if last Volume >=
+MA(V,20)*1.5; shift UP/DN when the ticker's rank group (1-10/11-30/
+31-60) improves or worsens vs the previous heatmap.
+
+Cho mua 1 = "Minervini Dashboard - 5 Filters (Add 10-Day Peak)"
+(M5F_): MarketUp (VNINDEX EMA8>EMA20), Liquidity C>=4.5 &
+MA(V,10)>=40000, TrendUp EMA8>EMA22, InBase (HHV/LLV 5 or 13,
+depth<=22%), ConfirmBreak H >= prev HHV * 1.005, RS > 80,
+StrongVol U/D 19 > 1, ZScore breadth < 1, Resistance room >= 10%
+(or above it), C > MA(C,10). Sorted by chg% desc, max 60, with
+H10 = HHV(H,10). Substitutions vs AFL: SavedRS_ cache -> RS Long
+percentile over Van's 364-ticker universe computed in this run
+(tickers outside the universe have no cached RS and are excluded,
+like an empty cache); Foreign above10/under10 -> breadth counted
+from this scan (3-char tickers vs their own MA(C,10)).
+
+Cho mua 2 = "Minervini Dashboard - 5 Filters" (MMDash_): MarketUp,
+turnover MA(C*V,20)*1000 >= 5*100000000 (kept exactly as coded;
+that is 0.5 ty VND, not the 5 ty in the AFL comment), StrongVol
+U/D 15 > 0.95, TrendUp EMA8>EMA20, Momentum RS_Line > 70.
+cond_Res is computed in the AFL but NOT in the final save condition,
+so it is not applied here either. Sorted by chg% desc, max 60.
 """
 
 import json
+import math
 import os
 import sys
 import time
@@ -42,8 +65,9 @@ HEATMAP_VOL_SPIKE = 1.5
 
 
 def fetch_recent(code, retries=3):
+    """OHLCV bars {day: (o,h,l,c,v)} for the last ~1000 calendar days."""
     now = int(time.time()) + 86400
-    start = now - 600 * 86400
+    start = now - 1000 * 86400
     last = None
     for attempt in range(retries):
         try:
@@ -60,7 +84,8 @@ def fetch_recent(code, retries=3):
             bars = {}
             for i, ts in enumerate(d["t"]):
                 day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
-                bars[day] = (d["c"][i], d["v"][i])
+                bars[day] = (d["o"][i], d["h"][i], d["l"][i],
+                             d["c"][i], d["v"][i])
             return bars
         except Exception as exc:  # noqa: BLE001
             last = exc
@@ -102,8 +127,8 @@ def build_heatmap(histories, old_heatmap):
         if len(code) != 3 or len(bars) <= 250:
             continue
         days = sorted(bars)
-        closes = [bars[d][0] for d in days]
-        volumes = [bars[d][1] for d in days]
+        closes = [bars[d][3] for d in days]
+        volumes = [bars[d][4] for d in days]
         vol_ma20 = sum(volumes[-20:]) / 20.0
         if vol_ma20 < HEATMAP_MIN_VOL_MA20 or closes[-1] < HEATMAP_MIN_PRICE:
             continue
@@ -137,6 +162,175 @@ def build_heatmap(histories, old_heatmap):
     return heatmap, max(dates)
 
 
+def ema_last(values, length):
+    k = 2.0 / (length + 1)
+    ema = values[0]
+    for v in values[1:]:
+        ema += (v - ema) * k
+    return ema
+
+
+def rs_line_last(closes):
+    """Momentum RS_Line = EMA(PercentRank(RS_Raw,252),5), last value.
+
+    AmiBroker PercentRank: 100 * count of the 252 preceding RS_Raw
+    values below the current one / 252. RS_Raw needs Ref(C,-252), so
+    a full window needs 505 bars; None before that (same as the web
+    chart). Only the last 80 percentiles are computed: EMA(5) weight
+    of older values is (2/3)^80, negligible.
+    """
+    n = len(closes)
+    if n < 505:
+        return None
+    raw = [None] * n
+    for i in range(252, n):
+        refs = (closes[i - 63], closes[i - 126],
+                closes[i - 189], closes[i - 252])
+        if any(r <= 0 for r in refs):
+            continue
+        c = closes[i]
+        raw[i] = (0.4 * c / refs[0] + 0.2 * c / refs[1]
+                  + 0.2 * c / refs[2] + 0.2 * c / refs[3])
+    pcts = []
+    for i in range(max(504, n - 80), n):
+        if raw[i] is None:
+            continue
+        window = raw[i - 252:i]
+        if any(w is None for w in window):
+            continue
+        pcts.append(100.0 * sum(1 for w in window if w < raw[i]) / 252)
+    if not pcts:
+        return None
+    return ema_last(pcts, 5)
+
+
+def ud_ratio(opens, closes, volumes, period):
+    up = sum(v for o, c, v in zip(opens[-period:], closes[-period:],
+                                  volumes[-period:]) if c > o)
+    down = sum(v for o, c, v in zip(opens[-period:], closes[-period:],
+                                    volumes[-period:]) if c < o)
+    return up / max(down, 1)
+
+
+def breadth_zscore_pass(histories):
+    """Z < 1 gate, breadth counted from the scan (above10/under10
+    substitute): for each of the last 50 sessions, Breadth =
+    100*above/(above+under+0.0001) over 3-char tickers vs MA(C,10);
+    Z = (Breadth - MA(Breadth,50)) / Max(StDev(Breadth,50), 0.0001).
+    Returns (passed, z) or (None, None) if history is too short.
+    """
+    all_days = sorted({d for bars in histories.values() for d in bars})
+    if len(all_days) < 50:
+        return None, None
+    recent = all_days[-50:]
+    recent_set = set(recent)
+    above = dict.fromkeys(recent, 0)
+    under = dict.fromkeys(recent, 0)
+    for code, bars in histories.items():
+        if len(code) != 3:
+            continue
+        days = sorted(bars)
+        closes = [bars[d][3] for d in days]
+        run = 0.0
+        for i, day in enumerate(days):
+            run += closes[i]
+            if i >= 10:
+                run -= closes[i - 10]
+            if i >= 9 and day in recent_set:
+                ma10 = run / 10.0
+                if closes[i] > ma10:
+                    above[day] += 1
+                elif closes[i] < ma10:
+                    under[day] += 1
+    breadth = [100.0 * above[d] / (above[d] + under[d] + 0.0001)
+               for d in recent]
+    mean = sum(breadth) / len(breadth)
+    var = sum((b - mean) ** 2 for b in breadth) / len(breadth)
+    z = (breadth[-1] - mean) / max(math.sqrt(var), 0.0001)
+    return z < 1, z
+
+
+def build_cho_mua(histories, rs_long):
+    """Cho mua 1 (M5F_) and Cho mua 2 (MMDash_) boards.
+
+    Returns (cho_mua_1, cho_mua_2, market_up). Raises on VNINDEX
+    fetch failure so the caller keeps the previous boards.
+    """
+    index_bars = fetch_recent("VNINDEX")
+    if not index_bars or len(index_bars) < 20:
+        raise RuntimeError("VNINDEX fetch failed")
+    idx_days = sorted(index_bars)
+    idx_closes = [index_bars[d][3] for d in idx_days]
+    market_up = ema_last(idx_closes, 8) > ema_last(idx_closes, 20)
+    print(f"VNINDEX {idx_days[-1]} close={idx_closes[-1]} "
+          f"EMA8={ema_last(idx_closes, 8):.2f} "
+          f"EMA20={ema_last(idx_closes, 20):.2f} market_up={market_up}")
+    if not market_up:
+        return [], [], False
+
+    z_pass, z_val = breadth_zscore_pass(histories)
+    print(f"Breadth Z={z_val if z_val is None else round(z_val, 3)} "
+          f"pass={z_pass}")
+
+    cho1, cho2 = [], []
+    for code, bars in histories.items():
+        if len(code) != 3 or len(bars) <= 252:
+            continue
+        days = sorted(bars)
+        opens = [bars[d][0] for d in days]
+        highs = [bars[d][1] for d in days]
+        lows = [bars[d][2] for d in days]
+        closes = [bars[d][3] for d in days]
+        volumes = [bars[d][4] for d in days]
+        c, h = closes[-1], highs[-1]
+        if closes[-2] <= 0:
+            continue
+        chg = 100.0 * (c - closes[-2]) / closes[-2]
+
+        # --- Cho mua 2 (MMDash_) ---
+        turnover = sum(closes[i] * volumes[i]
+                       for i in range(len(days) - 20, len(days))) / 20.0
+        if (turnover * 1000 >= 5 * 100000000
+                and ud_ratio(opens, closes, volumes, 15) > 0.95
+                and ema_last(closes, 8) > ema_last(closes, 20)):
+            line = rs_line_last(closes)
+            if line is not None and line > 70:
+                cho2.append({"s": code, "chg": round(chg, 4)})
+
+        # --- Cho mua 1 (M5F_) ---
+        rs_val = rs_long.get(code)
+        if rs_val is None or rs_val <= 80 or not z_pass:
+            continue
+        if c < 4.5 or sum(volumes[-10:]) / 10.0 < 40000:
+            continue
+        if ema_last(closes, 8) <= ema_last(closes, 22):
+            continue
+        hh1, ll1 = max(highs[-5:]), min(lows[-5:])
+        hh2, ll2 = max(highs[-13:]), min(lows[-13:])
+        base1 = ll1 > 0 and 100.0 * (hh1 - ll1) / ll1 <= 22
+        base2 = ll2 > 0 and 100.0 * (hh2 - ll2) / ll2 <= 22
+        if not (base1 or base2):
+            continue
+        break_line = (max(highs[-6:-1]) if base1
+                      else max(highs[-14:-1]))
+        if break_line <= 0 or h < break_line * 1.005:
+            continue
+        if ud_ratio(opens, closes, volumes, 19) <= 1:
+            continue
+        recent_res = max(highs[-11:-1])
+        if not (c > recent_res
+                or 100.0 * (recent_res - c) / c >= 10):
+            continue
+        if c <= sum(closes[-10:]) / 10.0:
+            continue
+        cho1.append({"s": code, "chg": round(chg, 4),
+                     "h10": round(max(highs[-10:]), 2)})
+
+    cho1.sort(key=lambda x: x["chg"], reverse=True)
+    cho2.sort(key=lambda x: x["chg"], reverse=True)
+    return cho1[:60], cho2[:60], True
+
+
 def main():
     started = time.time()
     with open(UNIVERSE_PATH, encoding="utf-8") as fh:
@@ -166,8 +360,8 @@ def main():
         days = sorted(bars)
         if days[-1] != latest:
             continue  # no bar on latest session -> rank undefined
-        closes = [bars[d][0] for d in days]
-        volumes = [bars[d][1] for d in days]
+        closes = [bars[d][3] for d in days]
+        volumes = [bars[d][4] for d in days]
         for kind, periods in (("short", SHORT_PERIODS), ("long", LONG_PERIODS)):
             val = raw_series(days, closes, volumes, periods)[-1]
             if val is not None:
@@ -183,17 +377,26 @@ def main():
             rs[code][idx] = percentile(qty, rank)
         print(f"{kind}: ValidCount on {latest} = {qty}")
 
-    # --- RS Heatmap over ALL listed tickers (reuse universe histories) ---
+    # --- Boards over ALL listed tickers (reuse universe histories) ---
     old_heatmap, old_heatmap_date = None, None
+    old_cho1 = old_cho2 = old_market_up = None
     try:
         with open(OUT_PATH, encoding="utf-8") as fh:
             old = json.load(fh)
         if isinstance(old.get("heatmap"), list) and len(old["heatmap"]) == HEATMAP_MAX:
             old_heatmap = old["heatmap"]
             old_heatmap_date = old.get("heatmap_date")
+        if isinstance(old.get("cho_mua_1"), list):
+            old_cho1 = old["cho_mua_1"]
+        if isinstance(old.get("cho_mua_2"), list):
+            old_cho2 = old["cho_mua_2"]
+        if isinstance(old.get("market_up"), bool):
+            old_market_up = old["market_up"]
     except Exception:  # noqa: BLE001 - no/invalid old file: no UP/DN base
         pass
     heatmap, heatmap_date = None, None
+    cho1 = cho2 = market_up = None
+    scan_ok = False
     try:
         all_codes = fetch_all_codes()
         missing = [c for c in all_codes if c not in histories]
@@ -209,23 +412,44 @@ def main():
                     histories[code] = bars
                 else:
                     hm_failures.append(code)
-        print(f"Heatmap fetch failures: {len(hm_failures)}/{len(missing)}")
+        print(f"Board scan fetch failures: {len(hm_failures)}/{len(missing)}")
         if len(hm_failures) > 0.2 * max(1, len(missing)):
-            print("WARNING: heatmap scan too incomplete; keeping old "
-                  "heatmap.", file=sys.stderr)
+            print("WARNING: board scan too incomplete; keeping old "
+                  "boards.", file=sys.stderr)
         else:
+            scan_ok = True
             heatmap, heatmap_date = build_heatmap(histories, old_heatmap)
             if heatmap is None:
                 print("WARNING: fewer than 60 heatmap candidates; keeping "
                       "old heatmap.", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - RS snapshot must still update
-        print(f"WARNING: heatmap scan failed ({exc}); keeping old heatmap.",
+        print(f"WARNING: board scan failed ({exc}); keeping old boards.",
               file=sys.stderr)
     if heatmap is None:
         heatmap, heatmap_date = old_heatmap, old_heatmap_date
     if heatmap:
         print(f"Heatmap date {heatmap_date}; top 10: " + ", ".join(
             f"{c['s']} {c['rs']:.2f}" for c in heatmap[:10]))
+
+    # --- Cho mua 1 / Cho mua 2 boards ---
+    if scan_ok:
+        try:
+            rs_long = {code: rs[code][1] for code in universe}
+            cho1, cho2, market_up = build_cho_mua(histories, rs_long)
+        except Exception as exc:  # noqa: BLE001 - keep old boards
+            print(f"WARNING: cho mua scan failed ({exc}); keeping old "
+                  "cho mua boards.", file=sys.stderr)
+            cho1 = cho2 = market_up = None
+    if cho1 is None:
+        cho1, cho2, market_up = old_cho1, old_cho2, old_market_up
+    print(f"market_up={market_up} cho_mua_1={None if cho1 is None else len(cho1)} "
+          f"cho_mua_2={None if cho2 is None else len(cho2)}")
+    if cho1:
+        print("Cho mua 1: " + ", ".join(
+            f"{c['s']} {c['chg']:.1f}% H10:{c['h10']:.2f}" for c in cho1))
+    if cho2:
+        print("Cho mua 2: " + ", ".join(
+            f"{c['s']} {c['chg']:.1f}%" for c in cho2))
 
     payload = {
         "date": latest,
@@ -235,6 +459,9 @@ def main():
         "rs": rs,
         "heatmap": heatmap,
         "heatmap_date": heatmap_date,
+        "cho_mua_1": cho1,
+        "cho_mua_2": cho2,
+        "market_up": market_up,
     }
     text = json.dumps(payload, separators=(",", ":"))
     tmp = OUT_PATH + ".tmp"

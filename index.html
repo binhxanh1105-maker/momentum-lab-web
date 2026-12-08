@@ -25,8 +25,35 @@
   #layout { display: flex; align-items: stretch; }
   #chartWrap { position: relative; flex: 1 1 auto; min-width: 0; }
   canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
-  /* RS Heatmap: rightmost column, 6 x 10, click a cell to load it. */
-  #heatmap { flex: 0 0 360px; width: 360px; display: grid;
+  /* Boards: middle column Cho mua 1 (top) / Cho mua 2 (bottom),
+     rightmost Top 60 co phieu manh; click a cell to load it. */
+  .boardWrap { display: flex; flex-direction: column; background: #000;
+    min-height: 0; }
+  .boardTitle { padding: 5px 8px; font-size: 14px; font-weight: 700;
+    color: #fff; background: #111; border-bottom: 1px solid #333;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #choMua { flex: 0 0 300px; width: 300px; display: flex;
+    flex-direction: column; min-height: 0; }
+  #choMua .boardWrap { flex: 1 1 0; }
+  .choGrid { flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(6, 1fr);
+    align-content: start; gap: 3px; padding: 3px; }
+  .choGrid .cell { border: 1px solid #fff; border-radius: 4px;
+    color: #000; cursor: pointer; padding: 3px 1px; min-height: 56px;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; font-family: Tahoma, Arial, sans-serif; }
+  .choGrid .cell:hover { filter: brightness(1.2); }
+  .choGrid .cell.selected { box-shadow: inset 0 0 0 3px #000; }
+  .choGrid .cell .sym { font-weight: 700; font-size: 13px; line-height: 1.15; }
+  .choGrid .cell .chg { font-size: 11px; line-height: 1.15; white-space: nowrap; }
+  .choGrid .cell .h10 { font-size: 9px; line-height: 1.15; white-space: nowrap; }
+  .choGrid .empty, .choGrid .downtrend { grid-column: 1 / -1;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; text-align: center; padding: 16px 8px; }
+  .choGrid .empty { color: #999; }
+  .choGrid .downtrend { color: #ff2020; font-weight: 700; }
+  #heatmapWrap { flex: 0 0 360px; width: 360px; }
+  #heatmap { flex: 1 1 auto; min-height: 0; display: grid;
     grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(10, 1fr);
     gap: 2px; padding: 2px; background: #000; }
   #heatmap .cell { position: relative; border: 0; border-radius: 4px;
@@ -46,8 +73,11 @@
     color: #999; font-size: 14px; text-align: center; padding: 16px; }
   @media (max-width: 900px) {
     #layout { flex-direction: column; }
-    #heatmap { flex: none; width: 100%;
-      grid-template-rows: repeat(10, minmax(52px, auto)); }
+    #choMua { flex: none; width: 100%; }
+    #choMua .boardWrap { flex: none; }
+    .choGrid { overflow-y: visible; }
+    #heatmapWrap { flex: none; width: 100%; }
+    #heatmap { grid-template-rows: repeat(10, minmax(52px, auto)); }
   }
   @media (max-width: 640px) {
     header .brand { font-size: 16px; }
@@ -66,7 +96,20 @@
 </header>
 <div id="layout">
   <div id="chartWrap"><canvas id="chart"></canvas></div>
-  <aside id="heatmap" aria-label="RS Heatmap"><div class="empty">chưa có dữ liệu heatmap</div></aside>
+  <aside id="choMua">
+    <section class="boardWrap" aria-label="Chờ mua 1">
+      <div class="boardTitle">Chờ mua 1</div>
+      <div class="choGrid" id="choMua1"><div class="empty">chưa có dữ liệu Chờ mua 1</div></div>
+    </section>
+    <section class="boardWrap" aria-label="Chờ mua 2">
+      <div class="boardTitle">Chờ mua 2</div>
+      <div class="choGrid" id="choMua2"><div class="empty">chưa có dữ liệu Chờ mua 2</div></div>
+    </section>
+  </aside>
+  <aside class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu mạnh">
+    <div class="boardTitle">Top 60 cổ phiếu mạnh</div>
+    <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
+  </aside>
 </div>
 
 <script>
@@ -91,14 +134,72 @@ let hover = -1;       // hovered bar index, -1 = last bar
 let rangeBars = 260;
 let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
 let heatmapData = null;  // [{s,rs,v,shift} x60] from data/rs-latest.json
+let choMua1Data = null;  // [{s,chg,h10}] from data/rs-latest.json
+let choMua2Data = null;  // [{s,chg}] from data/rs-latest.json
+let marketUp = null;     // VNINDEX EMA8 > EMA20, from data/rs-latest.json
 
-// RS Heatmap board (right column): rank 1-10 magenta, 11-30 bright
+// Cho mua boards (middle column): grey cards, magenta when chg >= 6%,
+// click a card to load that ticker. Market downtrend replaces both
+// boards with the red warning line from Van's AFL.
+function renderChoMua() {
+  [["choMua1", choMua1Data, true], ["choMua2", choMua2Data, false]]
+  .forEach(([id, data, showH10]) => {
+    const board = document.getElementById(id);
+    if (!board) return;
+    board.innerHTML = "";
+    if (marketUp === false) {
+      const div = document.createElement("div");
+      div.className = "downtrend";
+      div.textContent =
+        "MARKET DOWNTREND - TẠM DỪNG QUÉT CÁC ĐIỀU KIỆN MUA";
+      board.appendChild(div);
+      return;
+    }
+    if (!Array.isArray(data)) {
+      const div = document.createElement("div");
+      div.className = "empty";
+      div.textContent = "chưa có dữ liệu " +
+        (showH10 ? "Chờ mua 1" : "Chờ mua 2");
+      board.appendChild(div);
+      return;
+    }
+    if (!data.length) {
+      const div = document.createElement("div");
+      div.className = "empty";
+      div.textContent = "không có mã đạt điều kiện";
+      board.appendChild(div);
+      return;
+    }
+    data.slice(0, 60).forEach(cell => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cell" + (cell.s === symbol ? " selected" : "");
+      btn.style.background = cell.chg >= 6 ? "#ff00ff" : "#d3d3d3";
+      btn.title = cell.s;
+      const sym = document.createElement("span");
+      sym.className = "sym"; sym.textContent = cell.s; btn.appendChild(sym);
+      const chg = document.createElement("span");
+      chg.className = "chg";
+      chg.textContent = Number(cell.chg).toFixed(1) + "%";
+      btn.appendChild(chg);
+      if (showH10 && cell.h10 !== undefined && cell.h10 !== null) {
+        const h10 = document.createElement("span");
+        h10.className = "h10";
+        h10.textContent = "H10: " + Number(cell.h10).toFixed(2);
+        btn.appendChild(h10);
+      }
+      btn.addEventListener("click", () => { load(cell.s, false); });
+      board.appendChild(btn);
+    });
+  });
+}
+// Top 60 board (right column): rank 1-10 magenta, 11-30 bright
 // green, 31-60 red; click a cell to load that ticker on the chart.
 function renderHeatmap() {
   const board = document.getElementById("heatmap");
   if (!board) return;
   if (!Array.isArray(heatmapData) || !heatmapData.length) {
-    board.innerHTML = '<div class="empty">chưa có dữ liệu heatmap</div>';
+    board.innerHTML = '<div class="empty">chưa có dữ liệu Top 60</div>';
     return;
   }
   board.innerHTML = "";
@@ -310,6 +411,13 @@ async function loadRS(sym) {
       heatmapData = d.heatmap;
       renderHeatmap();
     }
+    if (d && (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2) ||
+              typeof d.market_up === "boolean")) {
+      if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
+      if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
+      if (typeof d.market_up === "boolean") marketUp = d.market_up;
+      renderChoMua();
+    }
     const entry = d && d.rs ? d.rs[sym] : null;
     if (!d.date || !Array.isArray(entry)) return;
     if (!rsByDate) rsByDate = new Map();
@@ -329,6 +437,7 @@ async function load(sym, isRefresh) {
   symbol = target;
   input.value = symbol;
   renderHeatmap();  // move the selected-cell outline to the new ticker
+  renderChoMua();
   const url = new URL(location.href);
   url.searchParams.set("symbol", symbol);
   history.replaceState(null, "", url);
