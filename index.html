@@ -393,6 +393,12 @@ function draw() {
   const i1 = Math.min(bars.length - 1, Math.ceil(viewStart + viewCount));
   const step = plotW / viewCount;
   const x = i => left + (i - viewStart + 0.5) * step;
+  // Right-scale value tags follow the last bar actually on screen, not
+  // the newest bar in the data: when panned back they show that bar's
+  // values; at the right edge this is the latest bar as before. A bar
+  // counts as visible while its centre is inside the plot width.
+  const lastVisibleIdx = Math.max(0, Math.min(bars.length - 1,
+    Math.floor(viewStart + viewCount - 0.5)));
 
   let pMin = Infinity, pMax = -Infinity, vMax = 0;
   for (let i = i0; i <= i1; i++) {
@@ -537,7 +543,7 @@ function draw() {
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     // Grid lines only: no 0/50/100 numbers on the right scale. The sole
-    // right-scale label is the current-value tag drawn below.
+    // right-scale label is the last-visible-value tag drawn below.
     [0, 50, 100].forEach(v => {
       ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
@@ -585,13 +591,12 @@ function draw() {
       ctx.fillText(opts.emptyText, left + plotW / 2, top + h / 2 - 6);
       ctx.textAlign = "left";
     }
-    // Current-value tag on the right scale, like the last-close tag on
-    // the price pane: coloured box at the latest bar's value height,
-    // clamped inside the pane. No tag when the value is Null.
-    const lastIdx = bars.length - 1;
-    const lastVal = valueAt(lastIdx);
+    // Last-visible-value tag on the right scale, like the close tag on
+    // the price pane: coloured box at that bar's value height, clamped
+    // inside the pane. No tag when the value is Null.
+    const lastVal = valueAt(lastVisibleIdx);
     if (lastVal !== null && lastVal !== undefined && isFinite(lastVal)) {
-      const bg = colorAt(lastIdx);
+      const bg = colorAt(lastVisibleIdx);
       const tagY = Math.max(top + 9, Math.min(bot - 9, y(lastVal)));
       ctx.fillStyle = bg;
       ctx.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
@@ -680,16 +685,22 @@ function draw() {
   ctx.fillText("Change: " + (cur.chg >= 0 ? "+" : "") + fmt(cur.chg, 2) + "%",
     left + 4, priceTop + 35);
 
-  // Last close tag on right scale
-  const last = bars[bars.length - 1];
-  const tagY = Math.max(priceTop + 9, Math.min(priceBot - 9, yP(last.c)));
-  ctx.fillStyle = last.color === COLORS.yellow ? "#8a8a00" : last.color;
+  // Close tag on right scale: value/colour of the last visible bar.
+  const lastVis = bars[lastVisibleIdx];
+  const tagY = Math.max(priceTop + 9, Math.min(priceBot - 9, yP(lastVis.c)));
+  const priceBg = lastVis.color === COLORS.yellow ? "#8a8a00" : lastVis.color;
+  ctx.fillStyle = priceBg;
   ctx.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
-  ctx.fillStyle = "#000";
+  // Black text on bright bar colours, white on dark ones (purple/red).
+  const pHex = priceBg.replace("#", "");
+  const pLum = (0.299 * parseInt(pHex.slice(0, 2), 16) +
+    0.587 * parseInt(pHex.slice(2, 4), 16) +
+    0.114 * parseInt(pHex.slice(4, 6), 16)) / 255;
+  ctx.fillStyle = pLum > 0.45 ? "#000" : "#fff";
   ctx.font = "bold 11px Arial";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(fmtPrice(last.c), left + plotW + right / 2, tagY);
+  ctx.fillText(fmtPrice(lastVis.c), left + plotW + right / 2, tagY);
 
   // Volume info line (wraps/shrinks on mobile, never overflows)
   const info = symbol + " - Volume = " + fmtInt(cur.v) + ", Vol MA20" +
@@ -715,13 +726,22 @@ function draw() {
     ctx.fillText(line1, left + 4, infoTop + 1);
     ctx.fillText(line2, left + 4, infoTop + 1 + fs + 2);
   }
-  // Volume/VolMA tags on right
+  // Volume/VolMA labels on right: last visible bar's values, at their
+  // heights on the volume scale (nudged apart if they would overlap).
   ctx.font = "10px Arial";
   ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const clampVolY = yy => Math.max(volTop + 6, Math.min(volBot - 6, yy));
+  const volTagY = clampVolY(yV(lastVis.v));
   ctx.fillStyle = COLORS.green;
-  ctx.fillText(fmtVolAxis(cur.v), left + plotW + 6, volBot - 22);
-  ctx.fillStyle = "#fff";
-  if (cur.volMA) ctx.fillText(fmtVolAxis(cur.volMA), left + plotW + 6, volBot - 10);
+  ctx.fillText(fmtVolAxis(lastVis.v), left + plotW + 6, volTagY);
+  if (lastVis.volMA) {
+    let maTagY = clampVolY(yV(lastVis.volMA));
+    if (Math.abs(maTagY - volTagY) < 12)
+      maTagY = clampVolY(volTagY + (maTagY >= volTagY ? 12 : -12));
+    ctx.fillStyle = "#fff";
+    ctx.fillText(fmtVolAxis(lastVis.volMA), left + plotW + 6, maTagY);
+  }
   void curIdx;
 }
 
