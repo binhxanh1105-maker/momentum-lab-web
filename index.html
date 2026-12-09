@@ -28,6 +28,9 @@
   button:hover { background: #2a2a2a; }
   button.active { background: #14532d; border-color: #00e600; color: #fff; }
   .ranges { display: flex; flex-wrap: wrap; gap: 4px; }
+  #refreshCountdown { padding: 6px 8px; font-size: 14px; font-weight: 700;
+    color: #00e600; background: #111; border: 1px solid #14532d;
+    border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   #status { display: none; width: 100%; font-size: 12px; }
   #status.error { display: block; color: #ff6060; }
   #layout { display: flex; align-items: stretch; }
@@ -102,6 +105,7 @@
   <input id="symbol" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Mã cổ phiếu">
   <button id="go" type="button">Xem</button>
   <span class="ranges" id="ranges"></span>
+  <span id="refreshCountdown" title="Thời gian tới lần tự làm mới dữ liệu tiếp theo">Refresh trong 05:00</span>
   <span class="brand">
     <a class="zalo" href="https://zalo.me/g/wvvsuv827" target="_blank" rel="noopener"
        title="Nhóm cộng đồng Zalo" aria-label="Nhóm cộng đồng Zalo"><strong>Zalo</strong><span>Cộng đồng</span></a>
@@ -506,17 +510,67 @@ async function load(sym, isRefresh) {
   }
 }
 
-// Auto-refresh every 5 minutes; skip while tab hidden or a fetch is running,
-// and refresh immediately when the tab becomes visible again if data is stale.
+// Auto-refresh every 5 minutes, with a truthful header countdown driven by
+// the same schedule: at 00:00 the refresh runs, the header shows
+// "Đang refresh..." while it is in flight, then counts down the next cycle.
+// While the tab is hidden the due refresh is deferred (not silently
+// skipped): returning to the tab runs it immediately if it is due/stale.
+const refreshCountdownEl = document.getElementById("refreshCountdown");
+let nextRefreshAt = Date.now() + REFRESH_MS;
+let refreshing = false;
+
+function renderRefreshCountdown() {
+  if (!refreshCountdownEl) return;
+  if (refreshing) {
+    refreshCountdownEl.textContent = "Đang refresh...";
+    return;
+  }
+  const remainMs = nextRefreshAt - Date.now();
+  if (remainMs <= 0) {
+    refreshCountdownEl.textContent = document.hidden
+      ? "Refresh khi quay lại tab" : "Đang refresh...";
+    return;
+  }
+  const totalSec = Math.ceil(remainMs / 1000);
+  const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
+  const ss = String(totalSec % 60).padStart(2, "0");
+  refreshCountdownEl.textContent = "Refresh trong " + mm + ":" + ss;
+}
+
+async function runAutoRefresh() {
+  if (refreshing || document.hidden) return;
+  refreshing = true;
+  renderRefreshCountdown();
+  try {
+    if (loading) {
+      // A manual load is already fetching fresh data; wait for it instead
+      // of starting a duplicate fetch, then begin the next cycle.
+      while (loading) await new Promise(r => setTimeout(r, 200));
+    } else {
+      await load(symbol, true);
+    }
+  } finally {
+    refreshing = false;
+    nextRefreshAt = Date.now() + REFRESH_MS;
+    renderRefreshCountdown();
+  }
+}
+
 setInterval(() => {
-  if (document.hidden || loading) return;
-  load(symbol, true);
-}, REFRESH_MS);
+  renderRefreshCountdown();
+  if (!document.hidden && !refreshing && Date.now() >= nextRefreshAt) {
+    runAutoRefresh();
+  }
+}, 250);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !loading && Date.now() - lastFetchAt >= REFRESH_MS) {
-    load(symbol, true);
+  renderRefreshCountdown();
+  if (!document.hidden && !refreshing &&
+      (Date.now() >= nextRefreshAt ||
+       Date.now() - lastFetchAt >= REFRESH_MS)) {
+    runAutoRefresh();
   }
 });
+renderRefreshCountdown();
 
 function applyRange(n) {
   rangeBars = n;
