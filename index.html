@@ -446,18 +446,25 @@ async function fetchBoardSnapshot() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     const d = await r.json();
     if (!d || typeof d !== "object") throw new Error("bad snapshot");
-    if (Array.isArray(d.heatmap)) {
-      heatmapData = d.heatmap;
-      renderHeatmap();
-    }
-    if (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2)) {
-      if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
-      if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
-      renderChoMua();
-    }
     boardSnapshotStamp = (d.date || "") + "|" + (d.updated_at || "");
     latestSnapshotDate = typeof d.date === "string" ? d.date : null;
-    renderBoardDataTime(d);
+    // A fresher in-browser fallback (RS + 3 boards) wins over a stale
+    // snapshot: polling the old JSON must not repaint yesterday's boards.
+    const fallbackFresher = rsFallbackCache &&
+      Date.now() - rsFallbackCache.computedAt < REFRESH_MS &&
+      (!latestSnapshotDate || latestSnapshotDate < rsFallbackCache.date);
+    if (!fallbackFresher) {
+      if (Array.isArray(d.heatmap)) {
+        heatmapData = d.heatmap;
+        renderHeatmap();
+      }
+      if (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2)) {
+        if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
+        if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
+        renderChoMua();
+      }
+      renderBoardDataTime(d);
+    }
     return d;
   } catch (e) {
     return null;  // keep boards/label as-is; next poll retries
@@ -466,15 +473,20 @@ async function fetchBoardSnapshot() {
   }
 }
 
-// In-browser RS fallback: when the GitHub Actions snapshot is older
-// than the chart's latest session (e.g. the 5-minute cron did not run),
-// recompute Short/Long for that session here from the 364-ticker
-// universe, with exactly the build_rs.py formula: Short 21/42/63/126,
-// Long 63/126/189/252, Raw = q1*2+q2+q3+q4 (q = % return), valid only
-// if Volume > 0 and MA(C*V,10) >= 1,000,000, percentile
-// round(((Qty-Rank)/Qty)*100) with rank 1 = highest Raw. Runs at most
-// once per 5-minute refresh cycle, concurrency 14, never overlaps.
-// >20% fetch failures keeps the old RS point and warns visibly.
+// In-browser fallback for RS Short/Long AND all 3 boards: when the
+// GitHub Actions snapshot is older than the chart's latest session
+// (e.g. the 5-minute cron did not run), scan every listed ticker here
+// and recompute everything from that one fetch, porting
+// src/build_rs_latest.py exactly (Top 60 heatmap, Cho mua 1/2 with
+// breadth Z-score, RS_Line PercentRank) plus RS Short/Long over the
+// 364-ticker universe (Short 21/42/63/126, Long 63/126/189/252,
+// Raw = q1*2+q2+q3+q4, Volume > 0, MA(C*V,10) >= 1,000,000,
+// percentile round(((Qty-Rank)/Qty)*100), rank 1 = highest Raw).
+// History is ~800 calendar days (~546 sessions: enough for the
+// 505-bar RS_Line window). Runs at most once per 5-minute refresh
+// cycle, concurrency 12, never overlaps. >20% fetch failures keeps
+// the old RS/boards and warns visibly. Measured outside the browser
+// 2026-12-09: 1,516 tickers fetched in ~63s at concurrency 14.
 function setRsCalcStatus(text, isError) {
   const el = document.getElementById("rsCalcStatus");
   if (!el) return;
@@ -498,21 +510,37 @@ function applyRsFallbackCache() {
   rsByDate.set(lastDate, entry
     ? { short: entry.short, long: entry.long }
     : { short: null, long: null });
-  setRsCalcStatus("RS tính lúc " +
-    new Date(rsFallbackCache.computedAt)
-      .toLocaleTimeString("vi-VN", { hour12: false }), false);
+  if (Array.isArray(rsFallbackCache.heatmap)) {
+    heatmapData = rsFallbackCache.heatmap;
+    renderHeatmap();
+  }
+  if (Array.isArray(rsFallbackCache.choMua1) ||
+      Array.isArray(rsFallbackCache.choMua2)) {
+    if (Array.isArray(rsFallbackCache.choMua1)) {
+      choMua1Data = rsFallbackCache.choMua1;
+    }
+    if (Array.isArray(rsFallbackCache.choMua2)) {
+      choMua2Data = rsFallbackCache.choMua2;
+    }
+    renderChoMua();
+  }
+  const timeTxt = new Date(rsFallbackCache.computedAt)
+    .toLocaleTimeString("vi-VN", { hour12: false });
+  const boardEl = document.getElementById("boardDataTime");
+  if (boardEl) {
+    boardEl.textContent = "Dữ liệu bảng: " + lastDate.slice(8, 10) + "/" +
+      lastDate.slice(5, 7) + "/" + lastDate.slice(0, 4) +
+      " · cập nhật " + timeTxt.slice(0, 5);
+  }
+  setRsCalcStatus("RS + 3 bảng tính lúc " + timeTxt, false);
   return true;
 }
 function maybeStartRsFallback() {
   if (!bars.length || rsFallbackRunning) return;
   const lastDate = bars[bars.length - 1].date;
-  const known = rsLatestKnownDate();
-  if (known && known >= lastDate) {
-    if ((latestSnapshotDate && latestSnapshotDate >= lastDate) ||
-        !rsFallbackCache || rsFallbackCache.date !== lastDate) {
-      setRsCalcStatus("", false);
-    }
-    return;  // snapshot/history already covers the latest session
+  if (latestSnapshotDate && latestSnapshotDate >= lastDate) {
+    setRsCalcStatus("", false);
+    return;  // snapshot already covers RS + boards for latest session
   }
   if (applyRsFallbackCache()) return;
   if (Date.now() - lastRsFallbackStartedAt < REFRESH_MS) return;
@@ -538,11 +566,15 @@ async function fetchTickerBars(code, fromSec, toSec) {
   const byDate = new Map();
   d.t.forEach((ts, i) => {
     const date = new Date(ts * 1000).toISOString().slice(0, 10);
-    const c = Number(d.c[i]), v = Number(d.v[i]) || 0;
-    if (isFinite(c)) byDate.set(date, { c, v });
+    const bar = { o: Number(d.o[i]), h: Number(d.h[i]),
+      l: Number(d.l[i]), c: Number(d.c[i]), v: Number(d.v[i]) || 0 };
+    if (isFinite(bar.c)) byDate.set(date, bar);
   });
   const dates = [...byDate.keys()].sort();
   return { dates,
+    opens: dates.map(x => byDate.get(x).o),
+    highs: dates.map(x => byDate.get(x).h),
+    lows: dates.map(x => byDate.get(x).l),
     closes: dates.map(x => byDate.get(x).c),
     volumes: dates.map(x => byDate.get(x).v) };
 }
@@ -563,29 +595,199 @@ function rsRawAt(series, targetDate, periods) {
   }
   return raw;
 }
+async function fetchAllCodes() {
+  const url = "https://api-finfo.vndirect.com.vn/v4/stocks" +
+    "?q=type:STOCK~status:LISTED&size=3000&page=1";
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const d = await r.json();
+  const codes = [...new Set((d.data || [])
+    .filter(x => x.code && ["HOSE", "HNX", "UPCOM"].includes(x.floor))
+    .map(x => x.code))].sort();
+  if (codes.length < 500) throw new Error("danh sách mã quá nhỏ");
+  return codes;
+}
+function emaLast(values, len) {
+  const k = 2 / (len + 1);
+  let ema = values[0];
+  for (let i = 1; i < values.length; i++) ema += (values[i] - ema) * k;
+  return ema;
+}
+function udRatio(series, period) {
+  let up = 0, down = 0;
+  const n = series.closes.length;
+  for (let i = n - period; i < n; i++) {
+    if (series.closes[i] > series.opens[i]) up += series.volumes[i];
+    else if (series.closes[i] < series.opens[i]) down += series.volumes[i];
+  }
+  return up / Math.max(down, 1);
+}
+function rsLineLast(closes) {
+  // Momentum RS_Line = EMA(PercentRank(RS_Raw,252),5), last value;
+  // full window needs 505 bars (same as build_rs_latest.py).
+  const n = closes.length;
+  if (n < 505) return null;
+  const raw = new Array(n).fill(null);
+  for (let i = 252; i < n; i++) {
+    const refs = [closes[i - 63], closes[i - 126],
+      closes[i - 189], closes[i - 252]];
+    if (refs.some(x => !(x > 0))) continue;
+    raw[i] = 0.4 * closes[i] / refs[0] + 0.2 * closes[i] / refs[1] +
+      0.2 * closes[i] / refs[2] + 0.2 * closes[i] / refs[3];
+  }
+  const pcts = [];
+  for (let i = Math.max(504, n - 80); i < n; i++) {
+    if (raw[i] === null) continue;
+    let count = 0, bad = false;
+    for (let j = i - 252; j < i; j++) {
+      if (raw[j] === null) { bad = true; break; }
+      if (raw[j] < raw[i]) count++;
+    }
+    if (!bad) pcts.push(100 * count / 252);
+  }
+  return pcts.length ? emaLast(pcts, 5) : null;
+}
+function breadthZPass(histories) {
+  const allDays = new Set();
+  for (const s of histories.values()) s.dates.forEach(d => allDays.add(d));
+  const days = [...allDays].sort();
+  if (days.length < 50) return false;
+  const recent = days.slice(-50), recentSet = new Set(recent);
+  const above = {}, under = {};
+  recent.forEach(d => { above[d] = 0; under[d] = 0; });
+  for (const [code, s] of histories) {
+    if (code.length !== 3) continue;
+    let run = 0;
+    for (let i = 0; i < s.dates.length; i++) {
+      run += s.closes[i];
+      if (i >= 10) run -= s.closes[i - 10];
+      if (i >= 9 && recentSet.has(s.dates[i])) {
+        const ma10 = run / 10;
+        if (s.closes[i] > ma10) above[s.dates[i]]++;
+        else if (s.closes[i] < ma10) under[s.dates[i]]++;
+      }
+    }
+  }
+  const breadth = recent.map(d =>
+    100 * above[d] / (above[d] + under[d] + 0.0001));
+  const mean = breadth.reduce((a, b) => a + b, 0) / breadth.length;
+  const variance = breadth.reduce((a, b) => a + (b - mean) ** 2, 0) /
+    breadth.length;
+  const z = (breadth[breadth.length - 1] - mean) /
+    Math.max(Math.sqrt(variance), 0.0001);
+  return z < 1;
+}
+function heatmapGroup(rank) { return rank <= 10 ? 1 : rank <= 30 ? 2 : 3; }
+function buildHeatmapJS(histories, oldHeatmap) {
+  const scored = [];
+  for (const [code, s] of histories) {
+    if (code.length !== 3 || s.dates.length <= 250) continue;
+    const n = s.closes.length;
+    const volMA20 = s.volumes.slice(-20).reduce((a, b) => a + b, 0) / 20;
+    if (volMA20 < 100000 || s.closes[n - 1] < 5) continue;
+    const refs = [s.closes[n - 6], s.closes[n - 11],
+      s.closes[n - 21], s.closes[n - 31]];
+    if (refs.some(x => !(x > 0))) continue;
+    const c = s.closes[n - 1];
+    scored.push({ s: code,
+      rs: 2 * (c / refs[0]) + c / refs[1] + c / refs[2] + c / refs[3],
+      v: s.volumes[n - 1] >= volMA20 * 1.5 ? 1 : 0 });
+  }
+  if (scored.length < 60) return null;
+  scored.sort((a, b) => b.rs - a.rs);
+  const oldGroup = {};
+  (oldHeatmap || []).forEach((cell, i) => {
+    if (cell && cell.s) oldGroup[cell.s] = heatmapGroup(i + 1);
+  });
+  return scored.slice(0, 60).map((cell, i) => {
+    const prev = oldGroup[cell.s], grp = heatmapGroup(i + 1);
+    return { s: cell.s, rs: Math.round(cell.rs * 10000) / 10000,
+      v: cell.v,
+      shift: prev !== undefined && prev !== grp
+        ? (grp < prev ? "UP" : "DN") : "" };
+  });
+}
+function buildChoMuaJS(histories, rsLongByCode) {
+  const zPass = breadthZPass(histories);
+  const cho1 = [], cho2 = [];
+  for (const [code, s] of histories) {
+    const n = s.dates.length;
+    if (code.length !== 3 || n <= 252) continue;
+    const c = s.closes[n - 1], h = s.highs[n - 1];
+    if (!(s.closes[n - 2] > 0)) continue;
+    const chg = 100 * (c - s.closes[n - 2]) / s.closes[n - 2];
+    // Cho mua 2 (MMDash_): turnover as coded (0.5 ty), UD15, EMA8>20,
+    // Momentum RS_Line > 70. No MarketUp gate (Van 2026-12-09).
+    let turnover = 0;
+    for (let i = n - 20; i < n; i++) turnover += s.closes[i] * s.volumes[i];
+    turnover /= 20;
+    if (turnover * 1000 >= 5 * 100000000 && udRatio(s, 15) > 0.95 &&
+        emaLast(s.closes, 8) > emaLast(s.closes, 20)) {
+      const line = rsLineLast(s.closes);
+      if (line !== null && line > 70) cho2.push({ s: code, chg });
+    }
+    // Cho mua 1 (M5F_): RS Long > 80, breadth Z, liquidity, EMA8>22,
+    // in-base + confirmed break, UD19, resistance room, C > MA10.
+    const rsVal = rsLongByCode.get(code);
+    if (rsVal === null || rsVal === undefined || rsVal <= 80 || !zPass) {
+      continue;
+    }
+    if (c < 4.5 ||
+        s.volumes.slice(-10).reduce((a, b) => a + b, 0) / 10 < 40000) {
+      continue;
+    }
+    if (emaLast(s.closes, 8) <= emaLast(s.closes, 22)) continue;
+    const hh1 = Math.max(...s.highs.slice(-5));
+    const ll1 = Math.min(...s.lows.slice(-5));
+    const hh2 = Math.max(...s.highs.slice(-13));
+    const ll2 = Math.min(...s.lows.slice(-13));
+    const base1 = ll1 > 0 && 100 * (hh1 - ll1) / ll1 <= 22;
+    const base2 = ll2 > 0 && 100 * (hh2 - ll2) / ll2 <= 22;
+    if (!base1 && !base2) continue;
+    const breakLine = base1
+      ? Math.max(...s.highs.slice(-6, -1))
+      : Math.max(...s.highs.slice(-14, -1));
+    if (breakLine <= 0 || h < breakLine * 1.005) continue;
+    if (udRatio(s, 19) <= 1) continue;
+    const recentRes = Math.max(...s.highs.slice(-11, -1));
+    if (!(c > recentRes || 100 * (recentRes - c) / c >= 10)) continue;
+    if (c <= s.closes.slice(-10).reduce((a, b) => a + b, 0) / 10) continue;
+    cho1.push({ s: code, chg,
+      h10: Math.round(Math.max(...s.highs.slice(-10)) * 100) / 100 });
+  }
+  cho1.sort((a, b) => b.chg - a.chg);
+  cho2.sort((a, b) => b.chg - a.chg);
+  return [cho1.slice(0, 60), cho2.slice(0, 60)];
+}
 async function runRsFallback(targetDate) {
   rsFallbackRunning = true;
   lastRsFallbackStartedAt = Date.now();
-  setRsCalcStatus("Đang tính RS...", false);
+  setRsCalcStatus("Đang tính RS + 3 bảng...", false);
   try {
-    const universe = await fetchRsUniverse();
+    const [universe, allCodes] = await Promise.all(
+      [fetchRsUniverse(), fetchAllCodes()]);
+    const codes = [...new Set([...allCodes, ...universe])];
     const toSec = Math.floor(Date.now() / 1000) + 86400;
-    const fromSec = toSec - 400 * 86400;  // ~272 sessions, enough for 252
-    const seriesByCode = new Map();
-    let failures = 0, next = 0;
+    const fromSec = toSec - 800 * 86400;  // ~546 sessions, RS_Line window
+    const histories = new Map();
+    let failures = 0, next = 0, done = 0;
     async function worker() {
-      while (next < universe.length) {
-        const code = universe[next++];
+      while (next < codes.length) {
+        const code = codes[next++];
         try {
-          seriesByCode.set(code,
-            await fetchTickerBars(code, fromSec, toSec));
+          histories.set(code, await fetchTickerBars(code, fromSec, toSec));
         } catch (e) { failures++; }
+        done++;
+        if (done % 100 === 0 || done === codes.length) {
+          setRsCalcStatus("Đang tính RS + 3 bảng... (" + done + "/" +
+            codes.length + " mã)", false);
+        }
       }
     }
-    await Promise.all(Array.from({ length: 14 }, worker));
-    if (failures > universe.length * 0.2) {
-      setRsCalcStatus("RS chưa cập nhật: lỗi tính dự phòng (" +
-        failures + "/" + universe.length + " mã)", true);
+    await Promise.all(Array.from({ length: 12 }, worker));
+    if (failures > codes.length * 0.2) {
+      setRsCalcStatus("RS + 3 bảng chưa cập nhật: lỗi tính dự phòng (" +
+        failures + "/" + codes.length + " mã)", true);
       return;
     }
     const values = new Map(universe.map(code =>
@@ -594,7 +796,7 @@ async function runRsFallback(targetDate) {
     .forEach(([kind, periods]) => {
       const entries = [];
       for (const code of universe) {
-        const series = seriesByCode.get(code);
+        const series = histories.get(code);
         if (!series) continue;
         const raw = rsRawAt(series, targetDate, periods);
         if (raw !== null) entries.push([raw, code]);
@@ -606,20 +808,25 @@ async function runRsFallback(targetDate) {
           Math.round(((qty - (idx + 1)) / qty) * 100);
       });
     });
+    const heatmap = buildHeatmapJS(histories, heatmapData);
+    const rsLongByCode = new Map(universe.map(code =>
+      [code, values.get(code).long]));
+    const [choMua1, choMua2] = buildChoMuaJS(histories, rsLongByCode);
     // A fresh snapshot may have arrived while computing; it wins.
     if (latestSnapshotDate && latestSnapshotDate >= targetDate) {
       setRsCalcStatus("", false);
       return;
     }
-    rsFallbackCache = { date: targetDate, computedAt: Date.now(), values };
+    rsFallbackCache = { date: targetDate, computedAt: Date.now(), values,
+      heatmap, choMua1, choMua2 };
     if (bars.length && bars[bars.length - 1].date === targetDate) {
       applyRsFallbackCache();
       draw();
     } else {
-      setRsCalcStatus("RS tính lúc " + clockNow(), false);
+      setRsCalcStatus("RS + 3 bảng tính lúc " + clockNow(), false);
     }
   } catch (e) {
-    setRsCalcStatus("RS chưa cập nhật: lỗi tính dự phòng (" +
+    setRsCalcStatus("RS + 3 bảng chưa cập nhật: lỗi tính dự phòng (" +
       e.message + ")", true);
   } finally {
     rsFallbackRunning = false;
