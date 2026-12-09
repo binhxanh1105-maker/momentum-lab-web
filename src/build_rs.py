@@ -183,6 +183,18 @@ def main():
         os.replace(tmp, path)
         total_bytes += len(text)
 
+    # Market Core history rides along daily: the existing workflow
+    # commits data/rs, and build_market_core writes a copy to
+    # data/rs/market-core.json, so no workflow edit is needed.
+    try:
+        from build_market_core import build_market_core_history
+        if build_market_core_history() != 0:
+            print("WARNING: market core history not updated; "
+                  "keeping previous file.", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - RS history already written
+        print(f"WARNING: market core history failed ({exc}); "
+              "keeping previous file.", file=sys.stderr)
+
     gvr = series.get("GVR")
     if gvr:
         for probe in ("2026-12-08", latest):

@@ -55,6 +55,7 @@ from datetime import datetime, timedelta, timezone
 
 from build_rs import (HISTORY_URL, LONG_PERIODS, SHORT_PERIODS,
                       UNIVERSE_PATH, percentile, raw_series, session)
+from market_core import latest_market_core
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_PATH = os.path.join(ROOT, "data", "rs-latest.json")
@@ -386,6 +387,7 @@ def main():
     # --- Boards over ALL listed tickers (reuse universe histories) ---
     old_heatmap, old_heatmap_date = None, None
     old_cho1 = old_cho2 = old_market_up = None
+    old_market_core = None
     try:
         with open(OUT_PATH, encoding="utf-8") as fh:
             old = json.load(fh)
@@ -398,6 +400,8 @@ def main():
             old_cho2 = old["cho_mua_2"]
         if isinstance(old.get("market_up"), bool):
             old_market_up = old["market_up"]
+        if isinstance(old.get("market_core"), dict):
+            old_market_core = old["market_core"]
     except Exception:  # noqa: BLE001 - no/invalid old file: no UP/DN base
         pass
     heatmap, heatmap_date = None, None
@@ -448,6 +452,16 @@ def main():
             cho1 = cho2 = market_up = None
     if cho1 is None:
         cho1, cho2, market_up = old_cho1, old_cho2, old_market_up
+    market_core = None
+    if scan_ok:
+        try:
+            market_core = latest_market_core(histories)
+        except Exception as exc:  # noqa: BLE001 - keep old core point
+            print(f"WARNING: market core failed ({exc}); keeping old.",
+                  file=sys.stderr)
+    if market_core is None:
+        market_core = old_market_core
+    print(f"market_core={market_core}")
     print(f"market_up={market_up} cho_mua_1={None if cho1 is None else len(cho1)} "
           f"cho_mua_2={None if cho2 is None else len(cho2)}")
     if cho1:
@@ -468,6 +482,7 @@ def main():
         "cho_mua_1": cho1,
         "cho_mua_2": cho2,
         "market_up": market_up,
+        "market_core": market_core,
     }
     text = json.dumps(payload, separators=(",", ":"))
     tmp = OUT_PATH + ".tmp"

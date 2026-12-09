@@ -42,6 +42,13 @@
   #status { display: none; width: 100%; font-size: 12px; }
   #status.error { display: block; color: #ff6060; }
   #layout { display: flex; align-items: stretch; }
+  .sheets { display: flex; gap: 4px; }
+  #coreLayout { display: none; }
+  body.coreSheet #layout { display: none; }
+  body.coreSheet #coreLayout { display: block; }
+  body.coreSheet #symbol, body.coreSheet #go { display: none; }
+  #coreToolbar { display: flex; gap: 4px; padding: 4px 10px;
+    background: #0a0a0a; border-bottom: 1px solid #333; }
   #chartWrap { position: relative; flex: 1 1 auto; min-width: 0; }
   canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
   /* Boards: middle column Cho mua 1 (top) / Cho mua 2 (bottom),
@@ -110,6 +117,10 @@
 </head>
 <body>
 <header>
+  <span class="sheets">
+    <button id="sheetStock" type="button" class="active">Cổ phiếu</button>
+    <button id="sheetCore" type="button">Lõi thị trường</button>
+  </span>
   <input id="symbol" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Mã cổ phiếu">
   <button id="go" type="button">Xem</button>
   <span class="ranges" id="ranges"></span>
@@ -141,6 +152,13 @@
     <div class="boardTitle">Top 60 cổ phiếu mạnh</div>
     <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
   </aside>
+</div>
+<div id="coreLayout">
+  <div id="coreToolbar">
+    <button id="coreVNINDEX" type="button" class="active">VNINDEX</button>
+    <button id="coreVNMIDCAP" type="button">VNMIDCAP</button>
+  </div>
+  <canvas id="coreChart"></canvas>
 </div>
 
 <script>
@@ -465,6 +483,7 @@ async function fetchBoardSnapshot() {
       }
       renderBoardDataTime(d);
     }
+    if (d.market_core) applyMarketCorePoint(d.market_core);
     return d;
   } catch (e) {
     return null;  // keep boards/label as-is; next poll retries
@@ -532,15 +551,20 @@ function applyRsFallbackCache() {
       lastDate.slice(5, 7) + "/" + lastDate.slice(0, 4) +
       " · cập nhật " + timeTxt.slice(0, 5);
   }
-  setRsCalcStatus("RS + 3 bảng tính lúc " + timeTxt, false);
+  if (rsFallbackCache.marketCore) {
+    applyMarketCorePoint(rsFallbackCache.marketCore);
+  }
+  setRsCalcStatus("RS + 3 bảng + lõi tính lúc " + timeTxt, false);
   return true;
 }
 function maybeStartRsFallback() {
   if (!bars.length || rsFallbackRunning) return;
   const lastDate = bars[bars.length - 1].date;
-  if (latestSnapshotDate && latestSnapshotDate >= lastDate) {
+  const coreStale = !coreSeries || !coreSeries.dates.length ||
+    coreSeries.dates[coreSeries.dates.length - 1] < lastDate;
+  if (latestSnapshotDate && latestSnapshotDate >= lastDate && !coreStale) {
     setRsCalcStatus("", false);
-    return;  // snapshot already covers RS + boards for latest session
+    return;  // snapshot already covers RS + boards + core
   }
   if (applyRsFallbackCache()) return;
   if (Date.now() - lastRsFallbackStartedAt < REFRESH_MS) return;
@@ -762,7 +786,7 @@ function buildChoMuaJS(histories, rsLongByCode) {
 async function runRsFallback(targetDate) {
   rsFallbackRunning = true;
   lastRsFallbackStartedAt = Date.now();
-  setRsCalcStatus("Đang tính RS + 3 bảng...", false);
+  setRsCalcStatus("Đang tính RS + 3 bảng + lõi...", false);
   try {
     const [universe, allCodes] = await Promise.all(
       [fetchRsUniverse(), fetchAllCodes()]);
@@ -779,14 +803,14 @@ async function runRsFallback(targetDate) {
         } catch (e) { failures++; }
         done++;
         if (done % 100 === 0 || done === codes.length) {
-          setRsCalcStatus("Đang tính RS + 3 bảng... (" + done + "/" +
+          setRsCalcStatus("Đang tính RS + 3 bảng + lõi... (" + done + "/" +
             codes.length + " mã)", false);
         }
       }
     }
     await Promise.all(Array.from({ length: 12 }, worker));
     if (failures > codes.length * 0.2) {
-      setRsCalcStatus("RS + 3 bảng chưa cập nhật: lỗi tính dự phòng (" +
+      setRsCalcStatus("RS + 3 bảng + lõi chưa cập nhật: lỗi tính dự phòng (" +
         failures + "/" + codes.length + " mã)", true);
       return;
     }
@@ -812,21 +836,22 @@ async function runRsFallback(targetDate) {
     const rsLongByCode = new Map(universe.map(code =>
       [code, values.get(code).long]));
     const [choMua1, choMua2] = buildChoMuaJS(histories, rsLongByCode);
+    const marketCore = buildMarketCoreJS(histories, targetDate);
     // A fresh snapshot may have arrived while computing; it wins.
     if (latestSnapshotDate && latestSnapshotDate >= targetDate) {
       setRsCalcStatus("", false);
       return;
     }
     rsFallbackCache = { date: targetDate, computedAt: Date.now(), values,
-      heatmap, choMua1, choMua2 };
+      heatmap, choMua1, choMua2, marketCore };
     if (bars.length && bars[bars.length - 1].date === targetDate) {
       applyRsFallbackCache();
       draw();
     } else {
-      setRsCalcStatus("RS + 3 bảng tính lúc " + clockNow(), false);
+      setRsCalcStatus("RS + 3 bảng + lõi tính lúc " + clockNow(), false);
     }
   } catch (e) {
-    setRsCalcStatus("RS + 3 bảng chưa cập nhật: lỗi tính dự phòng (" +
+    setRsCalcStatus("RS + 3 bảng + lõi chưa cập nhật: lỗi tính dự phòng (" +
       e.message + ")", true);
   } finally {
     rsFallbackRunning = false;
@@ -979,6 +1004,7 @@ async function runAutoRefresh() {
       while (loading) await new Promise(r => setTimeout(r, 200));
     } else {
       await load(symbol, true);
+      await loadCore(true);
     }
   } finally {
     refreshing = false;
@@ -1032,6 +1058,7 @@ function applyRange(n) {
 }
 
 function resize() {
+  if (activeSheet === "core") { resizeCore(); return; }
   const headerH = document.querySelector("header").offsetHeight;
   const h = Math.max(420, window.innerHeight - headerH);
   const w = document.getElementById("chartWrap").clientWidth;
@@ -1433,12 +1460,510 @@ function draw() {
   void curIdx;
 }
 
+// ---- Market Core sheet ("Lõi thị trường") ----
+// Index chart + volume (VNINDEX / VNMIDCAP; VNDirect code for the
+// latter verified 2026-12-09 is "VNMID") and three breadth panes:
+// Market Core Short Term (EMA20), Mid Term (EMA50), Long Term
+// (EMA100). Counts: 3-char tickers with MA(C*V,10) > 10,000,000
+// (avg traded value > 10 ty VND), Close above/below each EMA.
+// History: data/rs/market-core.json (daily workflow commits data/rs;
+// identical copy at data/market-core.json). Latest point refreshes
+// every 5 minutes from the snapshot market_core key or the in-browser
+// whole-market fallback scan. No FTD markers / Trend Template pane:
+// Van has not sent that code yet.
+const coreCanvas = document.getElementById("coreChart");
+const coreCtx = coreCanvas.getContext("2d");
+let activeSheet = "stock";
+let coreSymbol = "VNINDEX";       // display name
+let coreCode = "VNINDEX";         // VNDirect code (VNMID for VNMIDCAP)
+let coreBars = [];
+let coreSeries = null;            // {dates, ema20:{above,under}, ...}
+let coreByDate = new Map();
+let coreViewStart = 0, coreViewCount = 260, coreHover = -1;
+let coreRangeBars = 260;
+let coreLoading = false;
+let pendingCorePoint = null;
+
+function buildMarketCoreJS(histories, targetDate) {
+  const point = { date: targetDate, ema20: [0, 0], ema50: [0, 0],
+    ema100: [0, 0] };
+  for (const [code, s] of histories) {
+    if (code.length !== 3) continue;
+    const i = s.dates.indexOf(targetDate);
+    if (i < 99) continue;
+    let turnover = 0;
+    for (let j = i - 9; j <= i; j++) turnover += s.closes[j] * s.volumes[j];
+    if (turnover / 10 <= 10000000) continue;
+    for (const len of [20, 50, 100]) {
+      const ema = emaLast(s.closes.slice(0, i + 1), len);
+      if (s.closes[i] > ema) point["ema" + len][0]++;
+      else if (s.closes[i] < ema) point["ema" + len][1]++;
+    }
+  }
+  return point;
+}
+function rebuildCoreByDate() {
+  coreByDate = new Map();
+  if (!coreSeries) return;
+  coreSeries.dates.forEach((d, i) => coreByDate.set(d, {
+    ema20: [coreSeries.ema20.above[i], coreSeries.ema20.under[i]],
+    ema50: [coreSeries.ema50.above[i], coreSeries.ema50.under[i]],
+    ema100: [coreSeries.ema100.above[i], coreSeries.ema100.under[i]],
+  }));
+}
+function applyMarketCorePoint(point) {
+  if (!point || !point.date) return;
+  if (!coreSeries) { pendingCorePoint = point; return; }
+  const dates = coreSeries.dates;
+  const last = dates[dates.length - 1];
+  if (point.date < last) return;
+  if (point.date === last) {
+    const i = dates.length - 1;
+    for (const len of [20, 50, 100]) {
+      coreSeries["ema" + len].above[i] = point["ema" + len][0];
+      coreSeries["ema" + len].under[i] = point["ema" + len][1];
+    }
+  } else {
+    dates.push(point.date);
+    for (const len of [20, 50, 100]) {
+      coreSeries["ema" + len].above.push(point["ema" + len][0]);
+      coreSeries["ema" + len].under.push(point["ema" + len][1]);
+    }
+  }
+  rebuildCoreByDate();
+  if (activeSheet === "core") drawCore();
+}
+async function loadCoreHistory() {
+  if (coreSeries) return;
+  for (const url of ["data/rs/market-core.json?t=" + Date.now(),
+                     "data/market-core.json?t=" + Date.now()]) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) continue;
+      const d = await r.json();
+      if (d && Array.isArray(d.dates) && d.dates.length) {
+        coreSeries = d;
+        rebuildCoreByDate();
+        if (pendingCorePoint) {
+          const p = pendingCorePoint; pendingCorePoint = null;
+          applyMarketCorePoint(p);
+        }
+        return;
+      }
+    } catch (e) { /* try next path */ }
+  }
+}
+async function loadCore(isRefresh) {
+  if (coreLoading) return;
+  coreLoading = true;
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const qs = new URLSearchParams({ symbol: coreCode, resolution: "D",
+      from: String(HISTORY_FROM), to: String(now) });
+    const r = await fetch(HISTORY_URL + "?" + qs.toString());
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (d.s !== "ok" || !d.t || !d.t.length) {
+      throw new Error("Không có dữ liệu " + coreSymbol);
+    }
+    const seen = new Set();
+    const raw = d.t.map((ts, i) => ({
+      ts, date: new Date(ts * 1000).toISOString().slice(0, 10),
+      o: d.o[i], h: d.h[i], l: d.l[i], c: d.c[i],
+      v: Number(d.v[i]) || 0,
+    })).filter(b => isFinite(b.c) && isFinite(b.h) && isFinite(b.l) &&
+      !seen.has(b.ts) && seen.add(b.ts)).sort((a, b) => a.ts - b.ts);
+    const wasAtEnd = isRefresh && coreBars.length > 0 &&
+      coreViewStart >= coreMaxViewStart() - 0.5;
+    coreBars = analyse(raw);
+    await loadCoreHistory();
+    if (!isRefresh || wasAtEnd) applyCoreRange(coreRangeBars);
+    if (coreHover >= coreBars.length) coreHover = -1;
+    statusEl.className = ""; statusEl.textContent = "";
+  } catch (e) {
+    statusEl.className = "error";
+    statusEl.textContent = "Lỗi tải " + coreSymbol + ": " + e.message +
+      (coreBars.length ? " — đang giữ dữ liệu cũ." : "");
+  } finally {
+    coreLoading = false;
+    if (activeSheet === "core") { resizeCore(); }
+  }
+}
+function coreSlotsForBars(n) {
+  return n / (1 - rightMarginFrac(coreCanvas.clientWidth ||
+    window.innerWidth));
+}
+function coreMaxViewStart() {
+  const slots = Math.min(coreViewCount, coreSlotsForBars(coreBars.length));
+  return Math.max(0, coreBars.length - slots +
+    maxRightOffset(coreViewCount, coreCanvas.clientWidth ||
+      window.innerWidth));
+}
+function clampCoreView() {
+  coreViewCount = Math.max(20, Math.min(coreViewCount,
+    coreSlotsForBars(coreBars.length || coreViewCount)));
+  coreViewStart = Math.max(0, Math.min(coreViewStart, coreMaxViewStart()));
+}
+function applyCoreRange(n) {
+  coreRangeBars = n;
+  const nBars = n === 0 ? coreBars.length
+    : Math.min(n, coreBars.length || n);
+  coreViewCount = coreSlotsForBars(nBars);
+  coreViewStart = Math.max(0, coreBars.length - nBars);
+}
+function resizeCore() {
+  const headerH = document.querySelector("header").offsetHeight;
+  const toolbarH = document.getElementById("coreToolbar").offsetHeight;
+  const h = Math.max(420, window.innerHeight - headerH - toolbarH);
+  const w = document.getElementById("coreLayout").clientWidth;
+  const dpr = window.devicePixelRatio || 1;
+  coreCanvas.style.height = h + "px";
+  coreCanvas.width = Math.round(w * dpr);
+  coreCanvas.height = Math.round(h * dpr);
+  coreCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawCore();
+}
+function drawCore() {
+  const c = coreCtx, W = coreCanvas.clientWidth,
+    H = coreCanvas.clientHeight;
+  c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
+  if (!coreBars.length) {
+    c.fillStyle = COLORS.dim; c.font = "14px Arial";
+    c.fillText("Chưa có dữ liệu chỉ số.", 12, 30);
+    return;
+  }
+  const right = 58, left = 6, plotW = W - left - right;
+  const monthH = 18, top0 = 6;
+  const panesH = H - top0 - monthH - 8;
+  const fracs = [0.34, 0.15, 0.17, 0.17, 0.17];
+  const tops = [], bots = [];
+  let yCursor = top0;
+  fracs.forEach((f, i) => {
+    const h = i === fracs.length - 1 ? top0 + panesH - yCursor
+      : Math.round(panesH * f);
+    tops.push(yCursor); bots.push(yCursor + h); yCursor += h + 2;
+  });
+  clampCoreView();
+  const i0 = Math.floor(coreViewStart);
+  const i1 = Math.min(coreBars.length - 1,
+    Math.ceil(coreViewStart + coreViewCount));
+  const step = plotW / coreViewCount;
+  const x = i => left + (i - coreViewStart + 0.5) * step;
+  const lastVisibleIdx = Math.max(0, Math.min(coreBars.length - 1,
+    Math.floor(coreViewStart + coreViewCount - 0.5)));
+  const curIdx = coreHover >= 0 && coreHover < coreBars.length
+    ? coreHover : coreBars.length - 1;
+  const cur = coreBars[curIdx];
+
+  let pMin = Infinity, pMax = -Infinity, vMax = 0;
+  for (let i = i0; i <= i1; i++) {
+    pMin = Math.min(pMin, coreBars[i].l);
+    pMax = Math.max(pMax, coreBars[i].h);
+    vMax = Math.max(vMax, coreBars[i].v);
+  }
+  const pad = (pMax - pMin) * 0.06 || 1;
+  pMin -= pad; pMax += pad; vMax *= 1.15;
+  const yP = p => tops[0] + (pMax - p) / (pMax - pMin) * (bots[0] - tops[0]);
+  const yV = v => bots[1] - v / vMax * (bots[1] - tops[1]);
+
+  c.font = "11px Arial"; c.textBaseline = "middle";
+  for (let t = 0; t <= 8; t++) {
+    const p = pMin + (pMax - pMin) * t / 8, y = yP(p);
+    c.strokeStyle = COLORS.grid; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(left, y); c.lineTo(left + plotW, y); c.stroke();
+    c.fillStyle = COLORS.text; c.textAlign = "left";
+    c.fillText(fmt(p, 0), left + plotW + 6, y);
+  }
+  [0, 0.5, 1].forEach(f => {
+    const v = vMax * f / 1.15, y = yV(v);
+    c.strokeStyle = COLORS.grid;
+    c.beginPath(); c.moveTo(left, y); c.lineTo(left + plotW, y); c.stroke();
+    c.fillStyle = COLORS.text; c.textAlign = "left";
+    c.fillText(fmtVolAxis(v), left + plotW + 6, y);
+  });
+  // Month labels + vertical grid
+  c.textAlign = "center";
+  let lastMonth = "";
+  for (let i = i0; i <= i1; i++) {
+    const ym = coreBars[i].date.slice(0, 7);
+    if (ym !== lastMonth) {
+      lastMonth = ym;
+      const xx = x(i);
+      if (xx > left + 14 && xx < left + plotW - 10) {
+        c.strokeStyle = "#222";
+        c.beginPath(); c.moveTo(xx, tops[0]);
+        c.lineTo(xx, bots[4]); c.stroke();
+        const m = Number(coreBars[i].date.slice(5, 7));
+        c.fillStyle = COLORS.text;
+        c.fillText(m === 1 ? coreBars[i].date.slice(0, 4) : MONTHS[m - 1],
+          xx, bots[4] + monthH / 2);
+      }
+    }
+  }
+  // Index bars + volume histogram
+  const barW = Math.max(1, Math.min(3, step * 0.55));
+  const tick = Math.max(2, Math.min(7, step * 0.42));
+  const colW = Math.max(1, Math.min(9, step * 0.72));
+  c.lineCap = "butt";
+  for (let i = i0; i <= i1; i++) {
+    const b = coreBars[i], xx = x(i);
+    c.strokeStyle = b.color; c.lineWidth = barW;
+    c.beginPath();
+    c.moveTo(xx, yP(b.h)); c.lineTo(xx, yP(b.l));
+    c.moveTo(xx - tick, yP(b.c)); c.lineTo(xx + tick, yP(b.c));
+    c.stroke();
+    c.fillStyle = b.color;
+    c.fillRect(xx - colW / 2, yV(b.v), colW, bots[1] - yV(b.v));
+  }
+  // Titles: index + volume
+  const dmy = cur.date.split("-").reverse().join("/");
+  c.textAlign = "left"; c.textBaseline = "top";
+  c.fillStyle = "#fff"; c.font = "bold 13px Arial";
+  c.fillText(coreSymbol + " - Daily " + dmy, left + 4, tops[0] + 2);
+  c.font = "12px Arial";
+  c.fillText("High: " + fmt(cur.h, 2) + "  |  Low: " + fmt(cur.l, 2) +
+    "  |  Close: " + fmt(cur.c, 2), left + 4, tops[0] + 19);
+  c.fillStyle = cur.chg > 0 ? COLORS.green
+    : (cur.chg < 0 ? COLORS.red : COLORS.yellow);
+  c.fillText("Change: " + (cur.chg >= 0 ? "+" : "") + fmt(cur.chg, 2) + "%",
+    left + 4, tops[0] + 35);
+  c.fillStyle = "#fff"; c.font = "bold 12px Arial";
+  c.fillText(coreSymbol + " Volume - " + dmy, left + 4, tops[1] + 2);
+  c.font = "12px Arial";
+  c.fillText("Volume: " + fmtInt(cur.v) + "  |  Change: " +
+    (cur.chg >= 0 ? "+" : "") + fmt(cur.chg, 2) + "%",
+    left + 4, tops[1] + 18);
+  // Close tag (last visible bar)
+  const lastVis = coreBars[lastVisibleIdx];
+  const tagY = Math.max(tops[0] + 9, Math.min(bots[0] - 9, yP(lastVis.c)));
+  c.fillStyle = lastVis.color;
+  c.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
+  c.fillStyle = "#000"; c.font = "bold 10px Arial";
+  c.textAlign = "center"; c.textBaseline = "middle";
+  c.fillText(fmt(lastVis.c, 2), left + plotW + right / 2, tagY);
+  c.textAlign = "left";
+  const volTagY = Math.max(tops[1] + 6, Math.min(bots[1] - 6, yV(lastVis.v)));
+  c.fillStyle = COLORS.green; c.font = "10px Arial";
+  c.fillText(fmtVolAxis(lastVis.v), left + plotW + 6, volTagY);
+
+  // Three Market Core panes
+  const coreDefs = [
+    [2, "ema20", "Market Core Short Term"],
+    [3, "ema50", "Market Core Mid Term"],
+    [4, "ema100", "Market Core Long Term"],
+  ];
+  for (const [pane, key, name] of coreDefs) {
+    const top = tops[pane], bot = bots[pane], h = bot - top;
+    const y = v => bot - Math.max(0, Math.min(100, v)) / 100 * h;
+    const pctAt = i => {
+      const e = coreByDate.get(coreBars[i].date);
+      if (!e) return null;
+      const [a, u] = e[key], total = a + u;
+      return total > 0 ? [100 * a / total, 100 * u / total, a, u] : null;
+    };
+    c.font = "10px Arial"; c.textBaseline = "middle";
+    [0, 50, 100].forEach(v => {
+      c.strokeStyle = COLORS.grid; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(left, y(v));
+      c.lineTo(left + plotW, y(v)); c.stroke();
+      c.fillStyle = COLORS.text; c.textAlign = "left";
+      c.fillText(String(v), left + plotW + 6, y(v));
+    });
+    c.strokeStyle = COLORS.grey40; c.setLineDash([5, 4]);
+    c.beginPath(); c.moveTo(left, y(50));
+    c.lineTo(left + plotW, y(50)); c.stroke();
+    c.setLineDash([]);
+    // Above (green) / Under (red) line + dots
+    for (const [idx, color] of [[0, COLORS.green], [1, COLORS.red]]) {
+      c.strokeStyle = color; c.lineWidth = 2;
+      c.beginPath();
+      let started = false;
+      for (let i = i0; i <= i1; i++) {
+        const p = pctAt(i);
+        if (!p) { started = false; continue; }
+        if (!started) { c.moveTo(x(i), y(p[idx])); started = true; }
+        else c.lineTo(x(i), y(p[idx]));
+      }
+      c.stroke();
+      c.fillStyle = color;
+      for (let i = i0; i <= i1; i++) {
+        const p = pctAt(i);
+        if (!p) continue;
+        c.beginPath(); c.arc(x(i), y(p[idx]), 1.8, 0, Math.PI * 2); c.fill();
+      }
+    }
+    // Crossover arrows
+    for (let i = Math.max(i0, 1); i <= i1; i++) {
+      const p0 = pctAt(i - 1), p1 = pctAt(i);
+      if (!p0 || !p1) continue;
+      const bullCross = p0[0] <= p0[1] && p1[0] > p1[1];
+      const bearCross = p0[1] <= p0[0] && p1[1] > p1[0];
+      if (!bullCross && !bearCross) continue;
+      const xx = x(i), s = 5;
+      c.fillStyle = bullCross ? COLORS.green : COLORS.red;
+      const yy = bullCross ? y(p1[0]) + 12 : y(p1[1]) - 12;
+      c.beginPath();
+      if (bullCross) {
+        c.moveTo(xx, yy - s); c.lineTo(xx - s, yy + s);
+        c.lineTo(xx + s, yy + s);
+      } else {
+        c.moveTo(xx, yy + s); c.lineTo(xx - s, yy - s);
+        c.lineTo(xx + s, yy - s);
+      }
+      c.closePath(); c.fill();
+    }
+    // Title with counts at crosshair / last bar
+    const curPct = pctAt(curIdx);
+    c.textAlign = "left"; c.textBaseline = "top";
+    c.fillStyle = "#fff"; c.font = "bold 12px Arial";
+    let title = name + "  " + dmy;
+    if (curPct) {
+      title += "   " + curPct[2] + "  " + curPct[3] +
+        "  " + fmt(curPct[0], 2) + "  " + fmt(curPct[1], 2) +
+        "  | Above: " + fmt(curPct[0], 2) + "% | Under: " +
+        fmt(curPct[1], 2) + "% | Total: " + (curPct[2] + curPct[3]);
+    } else {
+      title += "   chưa có dữ liệu lõi";
+    }
+    c.fillText(title, left + 4, top + 2);
+    // Right tags: Above% green, Under% red (last visible bar)
+    const lastPct = pctAt(lastVisibleIdx);
+    if (lastPct) {
+      for (const [idx, color] of [[1, COLORS.red], [0, COLORS.green]]) {
+        const ty = Math.max(top + 9, Math.min(bot - 9, y(lastPct[idx])));
+        c.fillStyle = color;
+        c.fillRect(left + plotW + 1, ty - 9, right - 3, 18);
+        c.fillStyle = idx === 0 ? "#000" : "#fff";
+        c.font = "bold 10px Arial"; c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(fmt(lastPct[idx], 2), left + plotW + right / 2, ty);
+      }
+      c.textAlign = "left";
+    }
+  }
+  // Crosshair
+  if (coreHover >= i0 && coreHover <= i1) {
+    c.strokeStyle = "#666"; c.lineWidth = 1; c.setLineDash([4, 4]);
+    c.beginPath(); c.moveTo(x(coreHover), tops[0]);
+    c.lineTo(x(coreHover), bots[4]); c.stroke();
+    c.setLineDash([]);
+  }
+}
+function setSheet(sheet) {
+  activeSheet = sheet;
+  document.body.classList.toggle("coreSheet", sheet === "core");
+  document.getElementById("sheetStock").classList
+    .toggle("active", sheet === "stock");
+  document.getElementById("sheetCore").classList
+    .toggle("active", sheet === "core");
+  document.querySelectorAll("#ranges button").forEach(btn => {
+    btn.classList.toggle("active",
+      Number(btn.dataset.bars) ===
+        (sheet === "core" ? coreRangeBars : rangeBars));
+  });
+  if (sheet === "core") {
+    if (!coreBars.length) loadCore(false);
+    else resizeCore();
+  } else {
+    resize();
+  }
+}
+document.getElementById("sheetStock").onclick = () => setSheet("stock");
+document.getElementById("sheetCore").onclick = () => setSheet("core");
+function setCoreSymbol(name, code) {
+  if (coreSymbol === name && coreBars.length) return;
+  coreSymbol = name; coreCode = code; coreBars = []; coreHover = -1;
+  document.getElementById("coreVNINDEX").classList
+    .toggle("active", name === "VNINDEX");
+  document.getElementById("coreVNMIDCAP").classList
+    .toggle("active", name === "VNMIDCAP");
+  loadCore(false);
+}
+document.getElementById("coreVNINDEX").onclick =
+  () => setCoreSymbol("VNINDEX", "VNINDEX");
+document.getElementById("coreVNMIDCAP").onclick =
+  () => setCoreSymbol("VNMIDCAP", "VNMID");
+// Core pan / zoom / crosshair (synchronised across its 5 panes)
+const corePointers = new Map();
+let coreDragX = null, coreDragStart = 0;
+let corePinchDist = 0, corePinchCount = 0, corePinchStart = 0;
+function corePosToIndex(clientX) {
+  const rect = coreCanvas.getBoundingClientRect();
+  const plotW = rect.width - 6 - 58;
+  return coreViewStart + (clientX - rect.left - 6) / plotW *
+    coreViewCount - 0.5;
+}
+coreCanvas.addEventListener("pointerdown", e => {
+  coreCanvas.setPointerCapture(e.pointerId);
+  corePointers.set(e.pointerId, e.clientX);
+  if (corePointers.size === 1) {
+    coreDragX = e.clientX; coreDragStart = coreViewStart;
+  }
+  if (corePointers.size === 2) {
+    const xs = [...corePointers.values()];
+    corePinchDist = Math.abs(xs[0] - xs[1]);
+    corePinchCount = coreViewCount; corePinchStart = coreViewStart;
+  }
+});
+coreCanvas.addEventListener("pointermove", e => {
+  if (corePointers.has(e.pointerId)) corePointers.set(e.pointerId, e.clientX);
+  if (corePointers.size === 2 && corePinchDist > 0) {
+    const xs = [...corePointers.values()];
+    const d = Math.abs(xs[0] - xs[1]);
+    if (d > 0) {
+      const center = corePinchStart + corePinchCount / 2;
+      coreViewCount = Math.max(20, Math.min(
+        coreSlotsForBars(coreBars.length), corePinchCount * corePinchDist / d));
+      coreViewStart = center - coreViewCount / 2;
+      drawCore();
+    }
+    return;
+  }
+  if (coreDragX !== null && corePointers.size === 1) {
+    const rect = coreCanvas.getBoundingClientRect();
+    coreViewStart = coreDragStart -
+      (e.clientX - coreDragX) / (rect.width - 6 - 58) * coreViewCount;
+    drawCore();
+    return;
+  }
+  const idx = Math.round(corePosToIndex(e.clientX));
+  coreHover = idx >= 0 && idx < coreBars.length ? idx : -1;
+  drawCore();
+});
+function endCorePointer(e) {
+  corePointers.delete(e.pointerId);
+  if (corePointers.size === 0) coreDragX = null;
+  if (corePointers.size < 2) corePinchDist = 0;
+}
+coreCanvas.addEventListener("pointerup", endCorePointer);
+coreCanvas.addEventListener("pointercancel", endCorePointer);
+coreCanvas.addEventListener("pointerleave", () => {
+  coreHover = -1; drawCore();
+});
+coreCanvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const idx = corePosToIndex(e.clientX);
+  const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+  const newCount = Math.max(20, Math.min(
+    coreSlotsForBars(coreBars.length), coreViewCount * factor));
+  coreViewStart = idx - (idx - coreViewStart) * newCount / coreViewCount;
+  coreViewCount = newCount;
+  drawCore();
+}, { passive: false });
+
 // ---- controls ----
 const rangesEl = document.getElementById("ranges");
 RANGES.forEach(([label, n]) => {
   const b = document.createElement("button");
   b.type = "button"; b.textContent = label; b.dataset.bars = n;
-  b.onclick = () => { applyRange(n); draw(); };
+  b.onclick = () => {
+    if (activeSheet === "core") {
+      applyCoreRange(n);
+      document.querySelectorAll("#ranges button").forEach(x =>
+        x.classList.toggle("active", Number(x.dataset.bars) === n));
+      drawCore();
+    } else { applyRange(n); draw(); }
+  };
   rangesEl.appendChild(b);
 });
 document.getElementById("go").onclick = () => load(input.value);
@@ -1551,6 +2076,15 @@ canvas.addEventListener("wheel", e => {
 window.addEventListener("keydown", e => {
   if (document.activeElement === input) return;
   if (e.key === "+" || e.key === "=" || e.key === "-") {
+    if (activeSheet === "core") {
+      const atEndCore = coreViewStart >= coreMaxViewStart() - 0.5;
+      coreViewCount = e.key === "-"
+        ? Math.min(coreSlotsForBars(coreBars.length), coreViewCount * 1.2)
+        : Math.max(20, coreViewCount / 1.2);
+      if (atEndCore) coreViewStart = coreMaxViewStart();
+      drawCore();
+      return;
+    }
     const atEnd = viewStart >= maxViewStart(canvas.clientWidth) - 0.5;
     viewCount = e.key === "-"
       ? Math.min(slotsForBars(bars.length, canvas.clientWidth), viewCount * 1.2)
@@ -1564,6 +2098,7 @@ window.addEventListener("resize", resize);
 const startSymbol = (new URLSearchParams(location.search).get("symbol") || "GVR")
   .toUpperCase();
 resize();
+loadCoreHistory();
 load(startSymbol);
 </script>
 </body>
