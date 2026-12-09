@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build latest-session RS Short/Long snapshot for 5-minute updates.
 
-Same formulas/liquidity gate as build_rs.py, but only the newest
+Same formulas as build_rs.py (no liquidity gate), but only the newest
 session is ranked, fetching ~1000 calendar days per ticker (enough
 for Momentum PercentRank: 252 raw values each needing Ref(C,-252),
 plus MA10 breadth history).

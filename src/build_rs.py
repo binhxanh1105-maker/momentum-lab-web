@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Build RS Short/Long percentile history for Van's 364-ticker universe.
 
-Formulas (Van's AmiBroker code, liquidity gate confirmed 2026-12-09):
+Formulas (Van's AmiBroker code; liquidity gate removed 2026-12-09):
   Short periods 21/42/63/126, Long periods 63/126/189/252.
   q_i = % return of Close vs Ref(C,-p_i); Raw = q1*2 + q2 + q3 + q4.
-  Raw is valid only if Volume > 0 and MA(C*V,10) >= 1,000,000
-  (VNDirect units: C in thousand VND, V in shares, so this is average
-  traded value >= 1 billion VND over 10 sessions). Applies to BOTH.
+  Raw is valid whenever Volume > 0 and enough price history exists;
+  no liquidity filter applies to Short or Long.
   Cross-sectional rank per session over data/universe.txt, rank 1 =
   highest Raw; percentile = round(((Qty-Rank)/Qty)*100), Qty = number
   of tickers with valid Raw that session.
@@ -31,7 +30,6 @@ import requests
 
 HISTORY_URL = "https://dchart-api.vndirect.com.vn/dchart/history"
 HISTORY_FROM = 1356998400  # 2013-01-01 UTC; VNDirect has nothing earlier
-LIQ_MIN = 1_000_000  # MA(C*V,10) >= 1e6  <=>  GTGD TB 10 phien >= 1 ty
 SHORT_PERIODS = (21, 42, 63, 126)
 LONG_PERIODS = (63, 126, 189, 252)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -79,19 +77,10 @@ def fetch_history(code, retries=3):
 def raw_series(days, closes, volumes, periods):
     """Raw score per bar index, None where undefined/filtered out."""
     n = len(days)
-    # MA(C*V,10) with full 10-bar window
-    liq = [None] * n
-    run = 0.0
-    for i in range(n):
-        run += closes[i] * volumes[i]
-        if i >= 10:
-            run -= closes[i - 10] * volumes[i - 10]
-        if i >= 9:
-            liq[i] = run / 10.0
     out = [None] * n
     p1, p2, p3, p4 = periods
     for i in range(n):
-        if volumes[i] <= 0 or liq[i] is None or liq[i] < LIQ_MIN:
+        if volumes[i] <= 0:
             continue
         if i < p4:
             continue

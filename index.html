@@ -499,7 +499,7 @@ async function fetchBoardSnapshot() {
 // src/build_rs_latest.py exactly (Top 60 heatmap, Cho mua 1/2 with
 // breadth Z-score, RS_Line PercentRank) plus RS Short/Long over the
 // 364-ticker universe (Short 21/42/63/126, Long 63/126/189/252,
-// Raw = q1*2+q2+q3+q4, Volume > 0, MA(C*V,10) >= 1,000,000,
+// Raw = q1*2+q2+q3+q4, Volume > 0, no liquidity filter,
 // percentile round(((Qty-Rank)/Qty)*100), rank 1 = highest Raw).
 // History is ~800 calendar days (~546 sessions: enough for the
 // 505-bar RS_Line window). Runs at most once per 5-minute refresh
@@ -604,12 +604,9 @@ async function fetchTickerBars(code, fromSec, toSec) {
 }
 function rsRawAt(series, targetDate, periods) {
   const i = series.dates.indexOf(targetDate);
-  if (i < 0 || i < periods[3] || i < 9) return null;
+  if (i < 0 || i < periods[3]) return null;
   const { closes, volumes } = series;
   if (!(volumes[i] > 0)) return null;
-  let liq = 0;
-  for (let j = i - 9; j <= i; j++) liq += closes[j] * volumes[j];
-  if (liq / 10 < 1000000) return null;
   let raw = 0;
   const weights = [2, 1, 1, 1];
   for (let k = 0; k < 4; k++) {
