@@ -34,6 +34,11 @@
   #boardDataTime { padding: 6px 8px; font-size: 12px; color: #ccc;
     background: #111; border: 1px solid #444; border-radius: 4px;
     white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #rsCalcStatus { padding: 6px 8px; font-size: 12px; color: #7fd4ff;
+    background: #111; border: 1px solid #335; border-radius: 4px;
+    white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #rsCalcStatus:empty { display: none; }
+  #rsCalcStatus.error { color: #ff6060; border-color: #633; }
   #status { display: none; width: 100%; font-size: 12px; }
   #status.error { display: block; color: #ff6060; }
   #layout { display: flex; align-items: stretch; }
@@ -110,6 +115,7 @@
   <span class="ranges" id="ranges"></span>
   <span id="refreshCountdown" title="Thời gian tới lần tự làm mới dữ liệu tiếp theo">Refresh trong 05:00</span>
   <span id="boardDataTime" title="Thời điểm dữ liệu của 3 bảng Chờ mua 1, Chờ mua 2, Top 60">Dữ liệu bảng: đang tải...</span>
+  <span id="rsCalcStatus" title="Trạng thái tính RS Short/Long dự phòng trong trình duyệt"></span>
   <span class="brand">
     <a class="zalo" href="https://zalo.me/g/wvvsuv827" target="_blank" rel="noopener"
        title="Nhóm cộng đồng Zalo" aria-label="Nhóm cộng đồng Zalo"><strong>Zalo</strong><span>Cộng đồng</span></a>
@@ -164,6 +170,11 @@ let choMua2Data = null;  // [{s,chg}] from data/rs-latest.json
 let boardSnapshotStamp = null;  // date + updated_at of last snapshot seen
 let snapshotFetching = false;   // guards overlapping rs-latest.json fetches
 let lastSnapshotCheckAt = 0;
+let latestSnapshotDate = null; // date field of last rs-latest.json seen
+let rsUniverseCache = null;    // 364 tickers from data/universe.txt
+let rsFallbackRunning = false; // guards overlapping in-browser RS runs
+let lastRsFallbackStartedAt = 0;
+let rsFallbackCache = null;    // {date, computedAt, values: Map sym->{short,long}}
 
 // Cho mua boards (middle column): grey cards, magenta when chg >= 6%,
 // click a card to load that ticker. No MarketUp gate (Van 2026-12-09):
@@ -445,12 +456,173 @@ async function fetchBoardSnapshot() {
       renderChoMua();
     }
     boardSnapshotStamp = (d.date || "") + "|" + (d.updated_at || "");
+    latestSnapshotDate = typeof d.date === "string" ? d.date : null;
     renderBoardDataTime(d);
     return d;
   } catch (e) {
     return null;  // keep boards/label as-is; next poll retries
   } finally {
     snapshotFetching = false;
+  }
+}
+
+// In-browser RS fallback: when the GitHub Actions snapshot is older
+// than the chart's latest session (e.g. the 5-minute cron did not run),
+// recompute Short/Long for that session here from the 364-ticker
+// universe, with exactly the build_rs.py formula: Short 21/42/63/126,
+// Long 63/126/189/252, Raw = q1*2+q2+q3+q4 (q = % return), valid only
+// if Volume > 0 and MA(C*V,10) >= 1,000,000, percentile
+// round(((Qty-Rank)/Qty)*100) with rank 1 = highest Raw. Runs at most
+// once per 5-minute refresh cycle, concurrency 14, never overlaps.
+// >20% fetch failures keeps the old RS point and warns visibly.
+function setRsCalcStatus(text, isError) {
+  const el = document.getElementById("rsCalcStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("error", !!isError);
+}
+function rsLatestKnownDate() {
+  let last = latestSnapshotDate;
+  if (rsByDate) {
+    for (const k of rsByDate.keys()) if (!last || k > last) last = k;
+  }
+  return last;
+}
+function applyRsFallbackCache() {
+  if (!rsFallbackCache || !bars.length) return false;
+  const lastDate = bars[bars.length - 1].date;
+  if (rsFallbackCache.date !== lastDate) return false;
+  if (Date.now() - rsFallbackCache.computedAt >= REFRESH_MS) return false;
+  if (!rsByDate) rsByDate = new Map();
+  const entry = rsFallbackCache.values.get(symbol);
+  rsByDate.set(lastDate, entry
+    ? { short: entry.short, long: entry.long }
+    : { short: null, long: null });
+  setRsCalcStatus("RS tính lúc " +
+    new Date(rsFallbackCache.computedAt)
+      .toLocaleTimeString("vi-VN", { hour12: false }), false);
+  return true;
+}
+function maybeStartRsFallback() {
+  if (!bars.length || rsFallbackRunning) return;
+  const lastDate = bars[bars.length - 1].date;
+  const known = rsLatestKnownDate();
+  if (known && known >= lastDate) {
+    if ((latestSnapshotDate && latestSnapshotDate >= lastDate) ||
+        !rsFallbackCache || rsFallbackCache.date !== lastDate) {
+      setRsCalcStatus("", false);
+    }
+    return;  // snapshot/history already covers the latest session
+  }
+  if (applyRsFallbackCache()) return;
+  if (Date.now() - lastRsFallbackStartedAt < REFRESH_MS) return;
+  runRsFallback(lastDate);
+}
+async function fetchRsUniverse() {
+  if (rsUniverseCache) return rsUniverseCache;
+  const r = await fetch("data/universe.txt", { cache: "no-cache" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const list = (await r.text()).split(/\s+/).map(s => s.trim())
+    .filter(Boolean);
+  if (list.length < 100) throw new Error("universe quá nhỏ");
+  rsUniverseCache = list;
+  return list;
+}
+async function fetchTickerBars(code, fromSec, toSec) {
+  const qs = new URLSearchParams({ symbol: code, resolution: "D",
+    from: String(fromSec), to: String(toSec) });
+  const r = await fetch(HISTORY_URL + "?" + qs.toString());
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const d = await r.json();
+  if (d.s !== "ok" || !d.t || !d.t.length) throw new Error("no data");
+  const byDate = new Map();
+  d.t.forEach((ts, i) => {
+    const date = new Date(ts * 1000).toISOString().slice(0, 10);
+    const c = Number(d.c[i]), v = Number(d.v[i]) || 0;
+    if (isFinite(c)) byDate.set(date, { c, v });
+  });
+  const dates = [...byDate.keys()].sort();
+  return { dates,
+    closes: dates.map(x => byDate.get(x).c),
+    volumes: dates.map(x => byDate.get(x).v) };
+}
+function rsRawAt(series, targetDate, periods) {
+  const i = series.dates.indexOf(targetDate);
+  if (i < 0 || i < periods[3] || i < 9) return null;
+  const { closes, volumes } = series;
+  if (!(volumes[i] > 0)) return null;
+  let liq = 0;
+  for (let j = i - 9; j <= i; j++) liq += closes[j] * volumes[j];
+  if (liq / 10 < 1000000) return null;
+  let raw = 0;
+  const weights = [2, 1, 1, 1];
+  for (let k = 0; k < 4; k++) {
+    const ref = closes[i - periods[k]];
+    if (!(ref > 0)) return null;
+    raw += weights[k] * (closes[i] - ref) / ref * 100;
+  }
+  return raw;
+}
+async function runRsFallback(targetDate) {
+  rsFallbackRunning = true;
+  lastRsFallbackStartedAt = Date.now();
+  setRsCalcStatus("Đang tính RS...", false);
+  try {
+    const universe = await fetchRsUniverse();
+    const toSec = Math.floor(Date.now() / 1000) + 86400;
+    const fromSec = toSec - 400 * 86400;  // ~272 sessions, enough for 252
+    const seriesByCode = new Map();
+    let failures = 0, next = 0;
+    async function worker() {
+      while (next < universe.length) {
+        const code = universe[next++];
+        try {
+          seriesByCode.set(code,
+            await fetchTickerBars(code, fromSec, toSec));
+        } catch (e) { failures++; }
+      }
+    }
+    await Promise.all(Array.from({ length: 14 }, worker));
+    if (failures > universe.length * 0.2) {
+      setRsCalcStatus("RS chưa cập nhật: lỗi tính dự phòng (" +
+        failures + "/" + universe.length + " mã)", true);
+      return;
+    }
+    const values = new Map(universe.map(code =>
+      [code, { short: null, long: null }]));
+    [["short", [21, 42, 63, 126]], ["long", [63, 126, 189, 252]]]
+    .forEach(([kind, periods]) => {
+      const entries = [];
+      for (const code of universe) {
+        const series = seriesByCode.get(code);
+        if (!series) continue;
+        const raw = rsRawAt(series, targetDate, periods);
+        if (raw !== null) entries.push([raw, code]);
+      }
+      entries.sort((a, b) => b[0] - a[0]);
+      const qty = entries.length;
+      entries.forEach(([, code], idx) => {
+        values.get(code)[kind] =
+          Math.round(((qty - (idx + 1)) / qty) * 100);
+      });
+    });
+    // A fresh snapshot may have arrived while computing; it wins.
+    if (latestSnapshotDate && latestSnapshotDate >= targetDate) {
+      setRsCalcStatus("", false);
+      return;
+    }
+    rsFallbackCache = { date: targetDate, computedAt: Date.now(), values };
+    if (bars.length && bars[bars.length - 1].date === targetDate) {
+      applyRsFallbackCache();
+      draw();
+    } else {
+      setRsCalcStatus("RS tính lúc " + clockNow(), false);
+    }
+  } catch (e) {
+    setRsCalcStatus("RS chưa cập nhật: lỗi tính dự phòng (" +
+      e.message + ")", true);
+  } finally {
+    rsFallbackRunning = false;
   }
 }
 
@@ -484,6 +656,7 @@ async function loadRS(sym) {
   // chart ticker is unchanged. Snapshot failure keeps history/boards.
   const snap = await fetchBoardSnapshot();
   if (snap) applySnapshotToRS(snap, sym);
+  maybeStartRsFallback();
 }
 
 async function load(sym, isRefresh) {
@@ -547,6 +720,7 @@ async function load(sym, isRefresh) {
       // boards + RS point from the snapshot if it is reachable.
       const snap = await fetchBoardSnapshot();
       if (snap) applySnapshotToRS(snap, symbol);
+      maybeStartRsFallback();
       statusEl.textContent = "Làm mới " + symbol + " lúc " + clockNow() +
         " thất bại (" + e.message + ") — đang giữ dữ liệu cũ, sẽ thử lại sau 5 phút.";
     } else {
@@ -625,6 +799,7 @@ async function pollBoardSnapshot() {
     applySnapshotToRS(snap, symbol);
     draw();
   }
+  maybeStartRsFallback();
 }
 setInterval(pollBoardSnapshot, 5000);
 document.addEventListener("visibilitychange", () => {
