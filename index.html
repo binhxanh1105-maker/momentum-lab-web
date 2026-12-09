@@ -31,6 +31,9 @@
   #refreshCountdown { padding: 6px 8px; font-size: 14px; font-weight: 700;
     color: #00e600; background: #111; border: 1px solid #14532d;
     border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #boardDataTime { padding: 6px 8px; font-size: 12px; color: #ccc;
+    background: #111; border: 1px solid #444; border-radius: 4px;
+    white-space: nowrap; font-variant-numeric: tabular-nums; }
   #status { display: none; width: 100%; font-size: 12px; }
   #status.error { display: block; color: #ff6060; }
   #layout { display: flex; align-items: stretch; }
@@ -106,6 +109,7 @@
   <button id="go" type="button">Xem</button>
   <span class="ranges" id="ranges"></span>
   <span id="refreshCountdown" title="Thời gian tới lần tự làm mới dữ liệu tiếp theo">Refresh trong 05:00</span>
+  <span id="boardDataTime" title="Thời điểm dữ liệu của 3 bảng Chờ mua 1, Chờ mua 2, Top 60">Dữ liệu bảng: đang tải...</span>
   <span class="brand">
     <a class="zalo" href="https://zalo.me/g/wvvsuv827" target="_blank" rel="noopener"
        title="Nhóm cộng đồng Zalo" aria-label="Nhóm cộng đồng Zalo"><strong>Zalo</strong><span>Cộng đồng</span></a>
@@ -157,6 +161,9 @@ let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
 let heatmapData = null;  // [{s,rs,v,shift} x60] from data/rs-latest.json
 let choMua1Data = null;  // [{s,chg,h10}] from data/rs-latest.json
 let choMua2Data = null;  // [{s,chg}] from data/rs-latest.json
+let boardSnapshotStamp = null;  // date + updated_at of last snapshot seen
+let snapshotFetching = false;   // guards overlapping rs-latest.json fetches
+let lastSnapshotCheckAt = 0;
 
 // Cho mua boards (middle column): grey cards, magenta when chg >= 6%,
 // click a card to load that ticker. No MarketUp gate (Van 2026-12-09):
@@ -386,6 +393,67 @@ function clockNow() {
   return new Date().toLocaleTimeString("vi-VN", { hour12: false });
 }
 
+// Board snapshot (data/rs-latest.json): Chờ mua 1, Chờ mua 2, Top 60
+// plus the latest RS Short/Long point. Fetched with cache-bust on every
+// 5-minute refresh and polled every 60 seconds in between, so a late
+// GitHub Actions run shows up on the boards within a minute. The label
+// next to the countdown shows the snapshot's own date/time, so a page
+// refresh with unchanged source data is visibly different from new data.
+function renderBoardDataTime(d) {
+  const el = document.getElementById("boardDataTime");
+  if (!el || !d) return;
+  let dateTxt = "";
+  if (typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date)) {
+    dateTxt = d.date.slice(8, 10) + "/" + d.date.slice(5, 7) + "/" +
+      d.date.slice(0, 4);
+  }
+  let timeTxt = "";
+  if (typeof d.updated_at === "string") {
+    const m = d.updated_at.match(/T(\d{2}:\d{2})/);
+    if (m) timeTxt = m[1];
+  }
+  el.textContent = "Dữ liệu bảng: " + (dateTxt || "—") +
+    (timeTxt ? " · cập nhật " + timeTxt : "");
+}
+function applySnapshotToRS(d, sym) {
+  const entry = d && d.rs ? d.rs[sym] : null;
+  if (!d || !d.date || !Array.isArray(entry)) return;
+  if (!rsByDate) rsByDate = new Map();
+  let lastDate = null;
+  for (const k of rsByDate.keys()) if (!lastDate || k > lastDate) lastDate = k;
+  if (!lastDate || d.date >= lastDate) {
+    rsByDate.set(d.date, { short: entry[0], long: entry[1] });
+  }
+}
+async function fetchBoardSnapshot() {
+  if (snapshotFetching) return null;
+  snapshotFetching = true;
+  lastSnapshotCheckAt = Date.now();
+  try {
+    const r = await fetch("data/rs-latest.json?t=" + Date.now(),
+      { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (!d || typeof d !== "object") throw new Error("bad snapshot");
+    if (Array.isArray(d.heatmap)) {
+      heatmapData = d.heatmap;
+      renderHeatmap();
+    }
+    if (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2)) {
+      if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
+      if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
+      renderChoMua();
+    }
+    boardSnapshotStamp = (d.date || "") + "|" + (d.updated_at || "");
+    renderBoardDataTime(d);
+    return d;
+  } catch (e) {
+    return null;  // keep boards/label as-is; next poll retries
+  } finally {
+    snapshotFetching = false;
+  }
+}
+
 // RS Short/Long percentiles are cross-sectional ranks, precomputed into
 // data/rs/<SYM>.json: {symbol, last:"YYYY-MM-DD", short:[...], long:[...]}
 // Arrays align to the ticker's own consecutive bars ending at "last".
@@ -410,33 +478,12 @@ async function loadRS(sym) {
   } catch (e) {
     rsByDate = null;
   }
-  // Overlay the 5-minute latest-session snapshot (data/rs-latest.json,
-  // refreshed by GitHub Actions during trading hours) onto the history:
+  // Overlay the 5-minute latest-session snapshot onto the history:
   // same date as last RS point -> replace it; newer date -> append.
-  // Snapshot fetch failure keeps the history as-is.
-  try {
-    const r = await fetch("data/rs-latest.json?t=" + Date.now(),
-      { cache: "no-store" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const d = await r.json();
-    if (d && Array.isArray(d.heatmap) && d.heatmap.length) {
-      heatmapData = d.heatmap;
-      renderHeatmap();
-    }
-    if (d && (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2))) {
-      if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
-      if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
-      renderChoMua();
-    }
-    const entry = d && d.rs ? d.rs[sym] : null;
-    if (!d.date || !Array.isArray(entry)) return;
-    if (!rsByDate) rsByDate = new Map();
-    let lastDate = null;
-    for (const k of rsByDate.keys()) if (!lastDate || k > lastDate) lastDate = k;
-    if (!lastDate || d.date >= lastDate) {
-      rsByDate.set(d.date, { short: entry[0], long: entry[1] });
-    }
-  } catch (e) { /* keep historical RS */ }
+  // This also re-renders all 3 boards on every refresh, even when the
+  // chart ticker is unchanged. Snapshot failure keeps history/boards.
+  const snap = await fetchBoardSnapshot();
+  if (snap) applySnapshotToRS(snap, sym);
 }
 
 async function load(sym, isRefresh) {
@@ -496,7 +543,10 @@ async function load(sym, isRefresh) {
   } catch (e) {
     statusEl.className = "error";
     if (isRefresh && sameSymbol) {
-      // Keep old data on screen, warn visibly.
+      // Keep old chart data, warn visibly, but still refresh the 3
+      // boards + RS point from the snapshot if it is reachable.
+      const snap = await fetchBoardSnapshot();
+      if (snap) applySnapshotToRS(snap, symbol);
       statusEl.textContent = "Làm mới " + symbol + " lúc " + clockNow() +
         " thất bại (" + e.message + ") — đang giữ dữ liệu cũ, sẽ thử lại sau 5 phút.";
     } else {
@@ -562,12 +612,29 @@ setInterval(() => {
     runAutoRefresh();
   }
 }, 250);
+// Between 5-minute refreshes, poll only the small snapshot JSON every
+// 60 seconds so the 3 boards pick up a late GitHub Actions update
+// promptly. No overlap with a full load/refresh; hidden tab defers.
+const SNAPSHOT_POLL_MS = 60 * 1000;
+async function pollBoardSnapshot() {
+  if (document.hidden || snapshotFetching || refreshing || loading) return;
+  if (Date.now() - lastSnapshotCheckAt < SNAPSHOT_POLL_MS) return;
+  const before = boardSnapshotStamp;
+  const snap = await fetchBoardSnapshot();
+  if (snap && boardSnapshotStamp !== before) {
+    applySnapshotToRS(snap, symbol);
+    draw();
+  }
+}
+setInterval(pollBoardSnapshot, 5000);
 document.addEventListener("visibilitychange", () => {
   renderRefreshCountdown();
   if (!document.hidden && !refreshing &&
       (Date.now() >= nextRefreshAt ||
        Date.now() - lastFetchAt >= REFRESH_MS)) {
     runAutoRefresh();
+  } else if (!document.hidden) {
+    pollBoardSnapshot();
   }
 });
 renderRefreshCountdown();
