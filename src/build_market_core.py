@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Build Market Core history data/market-core.json.
 
-Fetches ~1800 calendar days for every listed ticker so EMA100 has a
-long warm-up, then writes counts from 2023-01-01 onward (over 3
-years). A copy is also written to data/rs/market-core.json because
+Fetches the full VNDirect history (from 2013-01-01, the earliest the
+source has) for every listed ticker and writes counts from
+2013-01-01 onward; a ticker enters the counts once it has >=100 bars
+and passes the liquidity gate, so the first written session is the
+first day any ticker qualifies. Index bars on the page only start
+2017-08-24, but the core panes use this longer history. A copy is
+also written to data/rs/market-core.json because
 the existing daily GitHub workflow commits data/rs (build_rs.py
 calls this module), letting history update daily without Van having
 to edit the workflow. Fail-visible: >20% fetch failures writes
@@ -18,20 +22,19 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_rs import HISTORY_URL, session  # noqa: E402
+from build_rs import HISTORY_FROM, HISTORY_URL, session  # noqa: E402
 from build_rs_latest import fetch_all_codes  # noqa: E402
 from market_core import CORE_EMAS, compute_market_core  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_PATHS = [os.path.join(ROOT, "data", "market-core.json"),
              os.path.join(ROOT, "data", "rs", "market-core.json")]
-START_DATE = "2023-01-01"
-FETCH_DAYS = 1800
+START_DATE = "2013-01-01"
 
 
 def fetch_long(code, retries=3):
     now = int(time.time()) + 86400
-    start = now - FETCH_DAYS * 86400
+    start = HISTORY_FROM
     last = None
     for attempt in range(retries):
         try:
@@ -62,23 +65,40 @@ def fetch_long(code, retries=3):
 def build_market_core_history():
     started = time.time()
     codes = fetch_all_codes()
-    histories, failures = {}, []
+    # Stream: full history for ~1500 tickers is too much to hold at
+    # once, so count each ticker as it arrives and merge the counts.
+    merged = {length: {} for length in CORE_EMAS}  # day -> [above, under]
+    fetched, failures = 0, []
     with ThreadPoolExecutor(max_workers=12) as pool:
         futs = {pool.submit(fetch_long, c): c for c in codes}
         for fut in as_completed(futs):
             code = futs[fut]
             bars = fut.result()
-            if bars:
-                histories[code] = bars
-            else:
+            if not bars:
                 failures.append(code)
-    print(f"Market core fetched {len(histories)}/{len(codes)}; "
+                continue
+            fetched += 1
+            part = compute_market_core({code: bars},
+                                       start_date=START_DATE)
+            for length in CORE_EMAS:
+                slot = merged[length]
+                for i, day in enumerate(part["dates"]):
+                    cur = slot.setdefault(day, [0, 0])
+                    cur[0] += part[f"ema{length}"]["above"][i]
+                    cur[1] += part[f"ema{length}"]["under"][i]
+    print(f"Market core fetched {fetched}/{len(codes)}; "
           f"failures {len(failures)}")
     if len(failures) > 0.2 * len(codes):
         print("ERROR: >20% fetch failures; writing nothing.",
               file=sys.stderr)
         return 1
-    core = compute_market_core(histories, start_date=START_DATE)
+    dates = sorted({d for length in CORE_EMAS for d in merged[length]})
+    core = {"dates": dates}
+    for length in CORE_EMAS:
+        core[f"ema{length}"] = {
+            "above": [merged[length].get(d, [0, 0])[0] for d in dates],
+            "under": [merged[length].get(d, [0, 0])[1] for d in dates],
+        }
     if not core["dates"]:
         print("ERROR: no market core dates; writing nothing.",
               file=sys.stderr)

@@ -1564,16 +1564,41 @@ async function loadCore(isRefresh) {
       throw new Error("Không có dữ liệu " + coreSymbol);
     }
     const seen = new Set();
-    const raw = d.t.map((ts, i) => ({
-      ts, date: new Date(ts * 1000).toISOString().slice(0, 10),
-      o: d.o[i], h: d.h[i], l: d.l[i], c: d.c[i],
-      v: Number(d.v[i]) || 0,
-    })).filter(b => isFinite(b.c) && isFinite(b.h) && isFinite(b.l) &&
+    // Index-only H/L outlier clean-up: VNDirect VNMID has source
+    // errors e.g. 2025-05-05 High=4357.26 (Close 1792.43),
+    // 2025-05-09 Low=1028.38, 2025-05-12 Low=1043.07. Clamp an
+    // implausible High/Low to max/min(Open,Close). Stocks untouched.
+    const raw = d.t.map((ts, i) => {
+      const o = d.o[i], c = d.c[i];
+      let h = d.h[i], l = d.l[i];
+      if (isFinite(o) && isFinite(c)) {
+        if (h > Math.max(o, c) * 1.15) h = Math.max(o, c);
+        if (l < Math.min(o, c) * 0.85) l = Math.min(o, c);
+      }
+      return {
+        ts, date: new Date(ts * 1000).toISOString().slice(0, 10),
+        o, h, l, c, v: Number(d.v[i]) || 0,
+      };
+    }).filter(b => isFinite(b.c) && isFinite(b.h) && isFinite(b.l) &&
       !seen.has(b.ts) && seen.add(b.ts)).sort((a, b) => a.ts - b.ts);
     const wasAtEnd = isRefresh && coreBars.length > 0 &&
       coreViewStart >= coreMaxViewStart() - 0.5;
     coreBars = analyse(raw);
     await loadCoreHistory();
+    if (coreSeries && coreSeries.dates.length) {
+      // Core history reaches back to 2013 while VNDirect index bars
+      // start 2017-08-24; add placeholder bars for core-only dates
+      // so pan / "Toan bo" can show the full core history (price and
+      // volume panes stay blank there, core panes draw normally).
+      const have = new Set(coreBars.map(b => b.date));
+      const extra = coreSeries.dates.filter(dt => !have.has(dt))
+        .map(dt => ({ date: dt, o: null, h: null, l: null, c: null,
+          v: 0, color: COLORS.dim, chg: 0, placeholder: true }));
+      if (extra.length) {
+        coreBars = coreBars.concat(extra)
+          .sort((a, b) => a.date < b.date ? -1 : 1);
+      }
+    }
     if (!isRefresh || wasAtEnd) applyCoreRange(coreRangeBars);
     if (coreHover >= coreBars.length) coreHover = -1;
     statusEl.className = ""; statusEl.textContent = "";
@@ -1654,10 +1679,12 @@ function drawCore() {
 
   let pMin = Infinity, pMax = -Infinity, vMax = 0;
   for (let i = i0; i <= i1; i++) {
+    if (coreBars[i].placeholder) continue;
     pMin = Math.min(pMin, coreBars[i].l);
     pMax = Math.max(pMax, coreBars[i].h);
     vMax = Math.max(vMax, coreBars[i].v);
   }
+  if (!isFinite(pMin)) { pMin = 0; pMax = 1; }
   const pad = (pMax - pMin) * 0.06 || 1;
   pMin -= pad; pMax += pad; vMax *= 1.15;
   const yP = p => tops[0] + (pMax - p) / (pMax - pMin) * (bots[0] - tops[0]);
@@ -1704,6 +1731,7 @@ function drawCore() {
   c.lineCap = "butt";
   for (let i = i0; i <= i1; i++) {
     const b = coreBars[i], xx = x(i);
+    if (b.placeholder) continue;
     c.strokeStyle = b.color; c.lineWidth = barW;
     c.beginPath();
     c.moveTo(xx, yP(b.h)); c.lineTo(xx, yP(b.l));
@@ -1718,7 +1746,8 @@ function drawCore() {
   c.fillStyle = "#fff"; c.font = "bold 13px Arial";
   c.fillText(coreSymbol + " - Daily " + dmy, left + 4, tops[0] + 2);
   c.font = "12px Arial";
-  c.fillText("High: " + fmt(cur.h, 2) + "  |  Low: " + fmt(cur.l, 2) +
+  c.fillText(cur.placeholder ? "chưa có dữ liệu chỉ số" :
+    "High: " + fmt(cur.h, 2) + "  |  Low: " + fmt(cur.l, 2) +
     "  |  Close: " + fmt(cur.c, 2), left + 4, tops[0] + 19);
   c.fillStyle = cur.chg > 0 ? COLORS.green
     : (cur.chg < 0 ? COLORS.red : COLORS.yellow);
@@ -1732,16 +1761,18 @@ function drawCore() {
     left + 4, tops[1] + 18);
   // Close tag (last visible bar)
   const lastVis = coreBars[lastVisibleIdx];
-  const tagY = Math.max(tops[0] + 9, Math.min(bots[0] - 9, yP(lastVis.c)));
-  c.fillStyle = lastVis.color;
-  c.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
-  c.fillStyle = "#000"; c.font = "bold 10px Arial";
-  c.textAlign = "center"; c.textBaseline = "middle";
-  c.fillText(fmt(lastVis.c, 2), left + plotW + right / 2, tagY);
-  c.textAlign = "left";
-  const volTagY = Math.max(tops[1] + 6, Math.min(bots[1] - 6, yV(lastVis.v)));
-  c.fillStyle = COLORS.green; c.font = "10px Arial";
-  c.fillText(fmtVolAxis(lastVis.v), left + plotW + 6, volTagY);
+  if (!lastVis.placeholder) {
+    const tagY = Math.max(tops[0] + 9, Math.min(bots[0] - 9, yP(lastVis.c)));
+    c.fillStyle = lastVis.color;
+    c.fillRect(left + plotW + 1, tagY - 9, right - 3, 18);
+    c.fillStyle = "#000"; c.font = "bold 10px Arial";
+    c.textAlign = "center"; c.textBaseline = "middle";
+    c.fillText(fmt(lastVis.c, 2), left + plotW + right / 2, tagY);
+    c.textAlign = "left";
+    const volTagY = Math.max(tops[1] + 6, Math.min(bots[1] - 6, yV(lastVis.v)));
+    c.fillStyle = COLORS.green; c.font = "10px Arial";
+    c.fillText(fmtVolAxis(lastVis.v), left + plotW + 6, volTagY);
+  }
 
   // Three Market Core panes
   const coreDefs = [
