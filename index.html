@@ -1466,7 +1466,9 @@ function draw() {
 // History: data/rs/market-core.json (daily workflow commits data/rs;
 // identical copy at data/market-core.json). Latest point refreshes
 // every 5 minutes from the snapshot market_core key or the in-browser
-// whole-market fallback scan. No FTD markers / Trend Template pane:
+// whole-market fallback scan. Sixth pane: Buy A & B bottom-signal
+// counts per session (Van's AFL, counted not carded; see
+// src/market_core.py). No FTD markers / Trend Template pane:
 // Van has not sent that code yet.
 const coreCanvas = document.getElementById("coreChart");
 const coreCtx = coreCanvas.getContext("2d");
@@ -1481,12 +1483,73 @@ let coreRangeBars = 260;
 let coreLoading = false;
 let pendingCorePoint = null;
 
+function buyABSignalJS(s, targetIdx) {
+  // Port of src/market_core.py Buy A/B for one ticker at targetIdx.
+  // BarCount > 100 and MA(C*V,20) >= 1,000,000 (1 ty VND) gate here;
+  // EMA seeded with first stochastic value, flat window carries it.
+  const i = targetIdx;
+  if (i < 100) return [false, false];
+  let turnover = 0;
+  for (let j = i - 19; j <= i; j++) turnover += s.closes[j] * s.volumes[j];
+  if (turnover / 20 < 1000000) return [false, false];
+  const emaStep = (prev, v, len) =>
+    prev === null ? v : prev + (v - prev) * (2 / (len + 1));
+  let stoch27Prev = 0, stoch5Prev = 0;
+  let emaS5 = null, emaS53 = null, emaS532 = null, trendPrev = null;
+  let vara4 = null, vara5 = null, buyA = false, buyB = false;
+  for (let j = 0; j <= i; j++) {
+    let hi27 = -Infinity, lo27 = Infinity, hi5 = -Infinity, lo5 = Infinity;
+    for (let k = Math.max(0, j - 26); k <= j; k++) {
+      hi27 = Math.max(hi27, s.highs[k]); lo27 = Math.min(lo27, s.lows[k]);
+    }
+    for (let k = Math.max(0, j - 4); k <= j; k++) {
+      hi5 = Math.max(hi5, s.highs[k]); lo5 = Math.min(lo5, s.lows[k]);
+    }
+    const stoch27 = hi27 > lo27
+      ? 100 * (s.closes[j] - lo27) / (hi27 - lo27) : stoch27Prev;
+    stoch27Prev = stoch27;
+    emaS5 = emaStep(emaS5, stoch27, 5);
+    emaS53 = emaStep(emaS53, emaS5, 3);
+    emaS532 = emaStep(emaS532, emaS53, 2);
+    const trend = 5 * emaS5 - 3 * emaS53 - emaS532;
+    if (j === i) buyA = trendPrev !== null && trendPrev <= 5 && trend > 5;
+    trendPrev = trend;
+    const stoch5 = hi5 > lo5
+      ? 100 * (s.closes[j] - lo5) / (hi5 - lo5) : stoch5Prev;
+    stoch5Prev = stoch5;
+    const vara4Prev = vara4;
+    vara4 = emaStep(vara4, stoch5, 4);
+    if (vara4Prev !== null) {
+      vara5 = emaStep(vara5, 0.66699999 * vara4Prev + 0.333 * vara4, 2);
+    }
+  }
+  if (vara5 !== null) {
+    const c = s.closes[i], c1 = s.closes[i - 1], c2 = s.closes[i - 2];
+    const c3 = s.closes[i - 3], c4 = s.closes[i - 4], c5 = s.closes[i - 5];
+    const vara1 =
+      (c >= c1 && c1 >= c2 && c1 <= c3 && c2 <= c3 &&
+        (c4 > c2 || (c4 <= c2 && c5 >= c3))) ||
+      (c >= c1 && c1 <= c2 && c >= c2 &&
+        (c3 > c1 || (c3 <= c1 && c4 >= c2)));
+    let close20 = 0;
+    for (let j = i - 19; j <= i; j++) close20 += s.closes[j];
+    buyB = vara1 && vara5 < 24 && s.opens[i] < close20 / 20;
+  }
+  return [buyA, buyB];
+}
 function buildMarketCoreJS(histories, targetDate) {
   const point = { date: targetDate, ema20: [0, 0], ema50: [0, 0],
-    ema100: [0, 0] };
+    ema100: [0, 0], buyab: [0, 0, 0] };
   for (const [code, s] of histories) {
     if (code.length !== 3) continue;
     const i = s.dates.indexOf(targetDate);
+    if (i < 0) continue;
+    const [buyA, buyB] = buyABSignalJS(s, i);
+    if (buyA || buyB) {
+      point.buyab[0]++;
+      if (buyA) point.buyab[1]++;
+      if (buyB) point.buyab[2]++;
+    }
     if (i < 99) continue;
     let turnover = 0;
     for (let j = i - 9; j <= i; j++) turnover += s.closes[j] * s.volumes[j];
@@ -1506,6 +1569,10 @@ function rebuildCoreByDate() {
     ema20: [coreSeries.ema20.above[i], coreSeries.ema20.under[i]],
     ema50: [coreSeries.ema50.above[i], coreSeries.ema50.under[i]],
     ema100: [coreSeries.ema100.above[i], coreSeries.ema100.under[i]],
+    buyab: coreSeries.buyab
+      ? [coreSeries.buyab.total[i], coreSeries.buyab.a[i],
+         coreSeries.buyab.b[i]]
+      : null,
   }));
 }
 function applyMarketCorePoint(point) {
@@ -1514,11 +1581,20 @@ function applyMarketCorePoint(point) {
   const dates = coreSeries.dates;
   const last = dates[dates.length - 1];
   if (point.date < last) return;
+  if (!coreSeries.buyab) {
+    coreSeries.buyab = { total: dates.map(() => 0),
+      a: dates.map(() => 0), b: dates.map(() => 0) };
+  }
   if (point.date === last) {
     const i = dates.length - 1;
     for (const len of [20, 50, 100]) {
       coreSeries["ema" + len].above[i] = point["ema" + len][0];
       coreSeries["ema" + len].under[i] = point["ema" + len][1];
+    }
+    if (Array.isArray(point.buyab)) {
+      coreSeries.buyab.total[i] = point.buyab[0];
+      coreSeries.buyab.a[i] = point.buyab[1];
+      coreSeries.buyab.b[i] = point.buyab[2];
     }
   } else {
     dates.push(point.date);
@@ -1526,6 +1602,10 @@ function applyMarketCorePoint(point) {
       coreSeries["ema" + len].above.push(point["ema" + len][0]);
       coreSeries["ema" + len].under.push(point["ema" + len][1]);
     }
+    const ba = Array.isArray(point.buyab) ? point.buyab : [0, 0, 0];
+    coreSeries.buyab.total.push(ba[0]);
+    coreSeries.buyab.a.push(ba[1]);
+    coreSeries.buyab.b.push(ba[2]);
   }
   rebuildCoreByDate();
   if (activeSheet === "core") drawCore();
@@ -1657,7 +1737,7 @@ function drawCore() {
   const right = 58, left = 6, plotW = W - left - right;
   const monthH = 18, top0 = 6;
   const panesH = H - top0 - monthH - 8;
-  const fracs = [0.34, 0.15, 0.17, 0.17, 0.17];
+  const fracs = [0.30, 0.13, 0.1425, 0.1425, 0.1425, 0.1425];
   const tops = [], bots = [];
   let yCursor = top0;
   fracs.forEach((f, i) => {
@@ -1716,11 +1796,11 @@ function drawCore() {
       if (xx > left + 14 && xx < left + plotW - 10) {
         c.strokeStyle = "#222";
         c.beginPath(); c.moveTo(xx, tops[0]);
-        c.lineTo(xx, bots[4]); c.stroke();
+        c.lineTo(xx, bots[5]); c.stroke();
         const m = Number(coreBars[i].date.slice(5, 7));
         c.fillStyle = COLORS.text;
         c.fillText(m === 1 ? coreBars[i].date.slice(0, 4) : MONTHS[m - 1],
-          xx, bots[4] + monthH / 2);
+          xx, bots[5] + monthH / 2);
       }
     }
   }
@@ -1869,11 +1949,78 @@ function drawCore() {
       c.textAlign = "left";
     }
   }
+  // Sixth pane: Buy A & B bottom-signal counts
+  {
+    const pane = 5, top = tops[pane], bot = bots[pane], h = bot - top;
+    const baAt = i => {
+      const e = coreByDate.get(coreBars[i].date);
+      return e && e.buyab ? e.buyab : null;
+    };
+    let baMax = 10;
+    for (let i = i0; i <= i1; i++) {
+      const ba = baAt(i);
+      if (ba) baMax = Math.max(baMax, ba[0], ba[1], ba[2]);
+    }
+    baMax *= 1.15;
+    const y = v => bot - v / baMax * h;
+    c.font = "10px Arial"; c.textBaseline = "middle";
+    [0, 0.5, 1].forEach(f => {
+      const v = baMax * f / 1.15;
+      c.strokeStyle = COLORS.grid; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(left, y(v));
+      c.lineTo(left + plotW, y(v)); c.stroke();
+      c.fillStyle = COLORS.text; c.textAlign = "left";
+      c.fillText(fmt(v, 0), left + plotW + 6, y(v));
+    });
+    // Buy B (purple), Buy A (cyan), Total (yellow, thick, on top)
+    for (const [idx, color, width] of
+         [[2, COLORS.purple, 1.5], [1, COLORS.cyan, 1.5],
+          [0, COLORS.yellow, 2.5]]) {
+      c.strokeStyle = color; c.lineWidth = width;
+      c.beginPath();
+      let started = false;
+      for (let i = i0; i <= i1; i++) {
+        const ba = baAt(i);
+        if (!ba) { started = false; continue; }
+        if (!started) { c.moveTo(x(i), y(ba[idx])); started = true; }
+        else c.lineTo(x(i), y(ba[idx]));
+      }
+      c.stroke();
+      if (idx === 0) {
+        c.fillStyle = color;
+        for (let i = i0; i <= i1; i++) {
+          const ba = baAt(i);
+          if (!ba) continue;
+          c.beginPath(); c.arc(x(i), y(ba[0]), 1.8, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    }
+    const curBA = baAt(curIdx);
+    c.textAlign = "left"; c.textBaseline = "top";
+    c.fillStyle = "#fff"; c.font = "bold 12px Arial";
+    let title = "Số cổ phiếu tạo đáy (Buy A & B)  " + dmy;
+    title += curBA
+      ? "   Tổng: " + curBA[0] + "  |  Buy A: " + curBA[1] +
+        "  |  Buy B: " + curBA[2]
+      : "   chưa có dữ liệu tạo đáy";
+    c.fillText(title, left + 4, top + 2);
+    const lastBA = baAt(lastVisibleIdx);
+    if (lastBA) {
+      const ty = Math.max(top + 9, Math.min(bot - 9, y(lastBA[0])));
+      c.fillStyle = COLORS.yellow;
+      c.fillRect(left + plotW + 1, ty - 9, right - 3, 18);
+      c.fillStyle = "#000"; c.font = "bold 10px Arial";
+      c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(String(lastBA[0]), left + plotW + right / 2, ty);
+      c.textAlign = "left";
+    }
+  }
   // Crosshair
   if (coreHover >= i0 && coreHover <= i1) {
     c.strokeStyle = "#666"; c.lineWidth = 1; c.setLineDash([4, 4]);
     c.beginPath(); c.moveTo(x(coreHover), tops[0]);
-    c.lineTo(x(coreHover), bots[4]); c.stroke();
+    c.lineTo(x(coreHover), bots[5]); c.stroke();
     c.setLineDash([]);
   }
 }
@@ -1911,7 +2058,7 @@ document.getElementById("coreVNINDEX").onclick =
   () => setCoreSymbol("VNINDEX", "VNINDEX");
 document.getElementById("coreVNMIDCAP").onclick =
   () => setCoreSymbol("VNMIDCAP", "VNMID");
-// Core pan / zoom / crosshair (synchronised across its 5 panes)
+// Core pan / zoom / crosshair (synchronised across its 6 panes)
 const corePointers = new Map();
 let coreDragX = null, coreDragStart = 0;
 let corePinchDist = 0, corePinchCount = 0, corePinchStart = 0;

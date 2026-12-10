@@ -68,6 +68,7 @@ def build_market_core_history():
     # Stream: full history for ~1500 tickers is too much to hold at
     # once, so count each ticker as it arrives and merge the counts.
     merged = {length: {} for length in CORE_EMAS}  # day -> [above, under]
+    merged_buyab = {}  # day -> [total, a, b]
     fetched, failures = 0, []
     with ThreadPoolExecutor(max_workers=12) as pool:
         futs = {pool.submit(fetch_long, c): c for c in codes}
@@ -86,19 +87,30 @@ def build_market_core_history():
                     cur = slot.setdefault(day, [0, 0])
                     cur[0] += part[f"ema{length}"]["above"][i]
                     cur[1] += part[f"ema{length}"]["under"][i]
+            for i, day in enumerate(part["dates"]):
+                cur = merged_buyab.setdefault(day, [0, 0, 0])
+                cur[0] += part["buyab"]["total"][i]
+                cur[1] += part["buyab"]["a"][i]
+                cur[2] += part["buyab"]["b"][i]
     print(f"Market core fetched {fetched}/{len(codes)}; "
           f"failures {len(failures)}")
     if len(failures) > 0.2 * len(codes):
         print("ERROR: >20% fetch failures; writing nothing.",
               file=sys.stderr)
         return 1
-    dates = sorted({d for length in CORE_EMAS for d in merged[length]})
+    dates = sorted({d for length in CORE_EMAS for d in merged[length]}
+                   | set(merged_buyab))
     core = {"dates": dates}
     for length in CORE_EMAS:
         core[f"ema{length}"] = {
             "above": [merged[length].get(d, [0, 0])[0] for d in dates],
             "under": [merged[length].get(d, [0, 0])[1] for d in dates],
         }
+    core["buyab"] = {
+        "total": [merged_buyab.get(d, [0, 0, 0])[0] for d in dates],
+        "a": [merged_buyab.get(d, [0, 0, 0])[1] for d in dates],
+        "b": [merged_buyab.get(d, [0, 0, 0])[2] for d in dates],
+    }
     if not core["dates"]:
         print("ERROR: no market core dates; writing nothing.",
               file=sys.stderr)
@@ -123,6 +135,8 @@ def build_market_core_history():
         under = core[f"ema{length}"]["under"][-1]
         print(f"EMA{length} {latest}: Above={above} Under={under} "
               f"Total={above + under}")
+    print(f"BuyAB {latest}: Total={core['buyab']['total'][-1]} "
+          f"A={core['buyab']['a'][-1]} B={core['buyab']['b'][-1]}")
     print(f"Wrote market-core.json ({len(text)} bytes) "
           f"in {time.time() - started:.1f}s")
     return 0
