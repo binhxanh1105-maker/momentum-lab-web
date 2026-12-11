@@ -49,6 +49,33 @@
   body.coreSheet #symbol, body.coreSheet #go { display: none; }
   #coreToolbar { display: flex; gap: 4px; padding: 4px 10px;
     background: #0a0a0a; border-bottom: 1px solid #333; }
+  #sectorLayout { display: none; }
+  body.sectorSheet #layout, body.sectorSheet #coreLayout { display: none; }
+  body.sectorSheet #sectorLayout { display: block; }
+  body.sectorSheet #symbol, body.sectorSheet #go,
+  body.sectorSheet #ranges { display: none; }
+  #sectorToolbar { display: flex; flex-wrap: wrap; align-items: center;
+    gap: 4px; padding: 4px 10px; background: #0a0a0a;
+    border-bottom: 1px solid #333; }
+  #sectorStatus { font-size: 12px; color: #ccc; margin-left: 8px; }
+  #sectorMain { display: flex; align-items: flex-start; }
+  #sectorChartWrap { position: relative; flex: 1 1 auto; min-width: 0; }
+  #sectorHoverInfo { position: absolute; top: 10px; display: none;
+    background: rgba(10,10,10,.92); border: 1px solid #555;
+    border-radius: 6px; padding: 7px 10px; font-size: 12px;
+    line-height: 1.45; pointer-events: none; white-space: nowrap;
+    max-height: 92%; overflow: hidden; z-index: 3; }
+  #sectorLegend { flex: 0 0 248px; width: 248px; overflow-y: auto;
+    padding: 6px 8px; border-left: 1px solid #333; font-size: 12.5px; }
+  #sectorLegend label { display: flex; align-items: center; gap: 6px;
+    padding: 2.5px 0; cursor: pointer; }
+  #sectorLegend .swatch { flex: 0 0 14px; height: 4px; border-radius: 2px; }
+  @media (max-width: 900px) {
+    #sectorMain { flex-direction: column; }
+    #sectorLegend { flex: none; width: 100%; max-height: none !important;
+      border-left: 0; display: grid;
+      grid-template-columns: repeat(2, 1fr); }
+  }
   #chartWrap { position: relative; flex: 1 1 auto; min-width: 0; }
   canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; }
   /* Boards: middle column Cho mua 1 (top) / Cho mua 2 (bottom),
@@ -120,6 +147,7 @@
   <span class="sheets">
     <button id="sheetStock" type="button" class="active">Cổ phiếu</button>
     <button id="sheetCore" type="button">Lõi thị trường</button>
+    <button id="sheetSector" type="button">Ngành</button>
   </span>
   <input id="symbol" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Mã cổ phiếu">
   <button id="go" type="button">Xem</button>
@@ -159,6 +187,21 @@
     <button id="coreVNMIDCAP" type="button">VNMIDCAP</button>
   </div>
   <canvas id="coreChart"></canvas>
+</div>
+<div id="sectorLayout">
+  <div id="sectorToolbar">
+    <span class="ranges" id="sectorRanges"></span>
+    <button id="sectorAll" type="button">Tất cả</button>
+    <button id="sectorNone" type="button">Bỏ hết</button>
+    <span id="sectorStatus"></span>
+  </div>
+  <div id="sectorMain">
+    <div id="sectorChartWrap">
+      <canvas id="sectorChart"></canvas>
+      <div id="sectorHoverInfo"></div>
+    </div>
+    <aside id="sectorLegend" aria-label="Chọn ngành"></aside>
+  </div>
 </div>
 
 <script>
@@ -484,6 +527,7 @@ async function fetchBoardSnapshot() {
       renderBoardDataTime(d);
     }
     if (d.market_core) applyMarketCorePoint(d.market_core);
+    if (d.sectors) applySectorPoint(d.sectors);
     return d;
   } catch (e) {
     return null;  // keep boards/label as-is; next poll retries
@@ -554,6 +598,7 @@ function applyRsFallbackCache() {
   if (rsFallbackCache.marketCore) {
     applyMarketCorePoint(rsFallbackCache.marketCore);
   }
+  if (rsFallbackCache.sectors) applySectorPoint(rsFallbackCache.sectors);
   setRsCalcStatus("RS + 3 bảng + lõi tính lúc " + timeTxt, false);
   return true;
 }
@@ -834,13 +879,14 @@ async function runRsFallback(targetDate) {
       [code, values.get(code).long]));
     const [choMua1, choMua2] = buildChoMuaJS(histories, rsLongByCode);
     const marketCore = buildMarketCoreJS(histories, targetDate);
+    const sectors = buildSectorsJS(histories, targetDate);
     // A fresh snapshot may have arrived while computing; it wins.
     if (latestSnapshotDate && latestSnapshotDate >= targetDate) {
       setRsCalcStatus("", false);
       return;
     }
     rsFallbackCache = { date: targetDate, computedAt: Date.now(), values,
-      heatmap, choMua1, choMua2, marketCore };
+      heatmap, choMua1, choMua2, marketCore, sectors };
     if (bars.length && bars[bars.length - 1].date === targetDate) {
       applyRsFallbackCache();
       draw();
@@ -1056,6 +1102,7 @@ function applyRange(n) {
 
 function resize() {
   if (activeSheet === "core") { resizeCore(); return; }
+  if (activeSheet === "sector") { resizeSectors(); return; }
   const headerH = document.querySelector("header").offsetHeight;
   const h = Math.max(420, window.innerHeight - headerH);
   const w = document.getElementById("chartWrap").clientWidth;
@@ -1665,6 +1712,7 @@ async function loadCore(isRefresh) {
       coreViewStart >= coreMaxViewStart() - 0.5;
     coreBars = analyse(raw);
     await loadCoreHistory();
+loadSectors();
     if (coreSeries && coreSeries.dates.length) {
       // Core history reaches back to 2013 while VNDirect index bars
       // start 2017-08-24; add placeholder bars for core-only dates
@@ -2027,6 +2075,9 @@ function drawCore() {
 function setSheet(sheet) {
   activeSheet = sheet;
   document.body.classList.toggle("coreSheet", sheet === "core");
+  document.body.classList.toggle("sectorSheet", sheet === "sector");
+  document.getElementById("sheetSector").classList
+    .toggle("active", sheet === "sector");
   document.getElementById("sheetStock").classList
     .toggle("active", sheet === "stock");
   document.getElementById("sheetCore").classList
@@ -2039,12 +2090,16 @@ function setSheet(sheet) {
   if (sheet === "core") {
     if (!coreBars.length) loadCore(false);
     else resizeCore();
+  } else if (sheet === "sector") {
+    loadSectors();
+    resizeSectors();
   } else {
     resize();
   }
 }
 document.getElementById("sheetStock").onclick = () => setSheet("stock");
 document.getElementById("sheetCore").onclick = () => setSheet("core");
+document.getElementById("sheetSector").onclick = () => setSheet("sector");
 function setCoreSymbol(name, code) {
   if (coreSymbol === name && coreBars.length) return;
   coreSymbol = name; coreCode = code; coreBars = []; coreHover = -1;
@@ -2124,6 +2179,355 @@ coreCanvas.addEventListener("wheel", e => {
   coreViewStart = idx - (idx - coreViewStart) * newCount / coreViewCount;
   coreViewCount = newCount;
   drawCore();
+}, { passive: false });
+
+// ---- Sector sheet ("Ngành"): all sectors on ONE chart, no VNINDEX ----
+// Equal-weight sector indexes from data/rs/sectors-index.json (daily
+// workflow commits data/rs; identical copy at data/sectors-index.json;
+// see src/build_sectors.py for baskets/rules). Lines are rebased to
+// 0% at the first visible session. The latest session refreshes every
+// 5 minutes from the snapshot "sectors" key or the in-browser
+// whole-market fallback scan (one-day sector returns applied to the
+// history's previous session).
+const sectorCanvas = document.getElementById("sectorChart");
+const sectorCtx = sectorCanvas.getContext("2d");
+const SECTOR_COLORS = ["#00e600", "#ff4040", "#ffd400", "#00d5e8",
+  "#ff7f00", "#c000ff", "#7fff00", "#ff69b4", "#40c4ff", "#b0ff40",
+  "#ffab40", "#7c4dff", "#18ffff", "#eeff41", "#ff5252", "#69f0ae",
+  "#f48fb1", "#82b1ff", "#ccff90", "#ffcc80", "#b39ddb", "#80deea",
+  "#e6ee9c", "#ef9a9a", "#ffffff"];
+const SECTOR_SHORT = { "Chứng khoán & tài chính khác": "Chứng khoán",
+  "Thép & kim loại": "Thép", "Dầu khí & xăng dầu": "Dầu khí",
+  "Công nghệ & viễn thông": "Công nghệ",
+  "Bán lẻ & phân phối": "Bán lẻ",
+  "Hóa chất, phân bón & nhựa": "Hóa chất",
+  "Vận tải, cảng & logistics": "Vận tải",
+  "Công nghiệp, máy móc & gỗ giấy": "Công nghiệp",
+  "Tiêu dùng, truyền thông, du lịch & dịch vụ": "Tiêu dùng/DV",
+  "Nông nghiệp & chăn nuôi": "Nông nghiệp",
+  "Dệt may & giày dép": "Dệt may", "Thực phẩm & đồ uống": "Thực phẩm",
+  "Khai khoáng & than": "Khai khoáng", "Dược & y tế": "Dược",
+  "Nước & môi trường": "Nước" };
+const SECTOR_DEFAULT_ON = new Set(["Ngân hàng",
+  "Chứng khoán & tài chính khác", "Bất động sản", "Thép & kim loại",
+  "Dầu khí & xăng dầu", "Công nghệ & viễn thông", "Bán lẻ & phân phối",
+  "Đầu tư công", "Khu công nghiệp", "Hóa chất, phân bón & nhựa"]);
+let sectorData = null;        // {dates, sectors:{name:[...]}, baskets}
+let sectorOn = new Set(SECTOR_DEFAULT_ON);
+let sectorViewStart = 0, sectorViewCount = 1260, sectorHover = -1;
+let sectorRange = 1260, sectorLoading = false, pendingSectorPoint = null;
+
+async function loadSectors() {
+  if (sectorData || sectorLoading) return;
+  sectorLoading = true;
+  try {
+    const r = await fetch("data/rs/sectors-index.json",
+      { cache: "no-cache" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (!d || !Array.isArray(d.dates) || !d.sectors) {
+      throw new Error("bad sectors file");
+    }
+    sectorData = d;
+    buildSectorLegend();
+    applySectorRange(sectorRange);
+    if (pendingSectorPoint) {
+      const p = pendingSectorPoint; pendingSectorPoint = null;
+      applySectorPoint(p);
+    }
+  } catch (e) {
+    const el = document.getElementById("sectorStatus");
+    if (el) el.textContent = "chưa có dữ liệu ngành (" + e.message + ")";
+  } finally {
+    sectorLoading = false;
+    if (activeSheet === "sector") drawSectors();
+  }
+}
+function sectorNames() {
+  return sectorData ? Object.keys(sectorData.sectors) : [];
+}
+function sectorColor(name) {
+  return SECTOR_COLORS[sectorNames().indexOf(name) %
+    SECTOR_COLORS.length];
+}
+function buildSectorLegend() {
+  const box = document.getElementById("sectorLegend");
+  box.innerHTML = "";
+  sectorNames().forEach(name => {
+    const label = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = sectorOn.has(name);
+    cb.dataset.sector = name;
+    cb.onchange = () => {
+      if (cb.checked) sectorOn.add(name); else sectorOn.delete(name);
+      drawSectors();
+    };
+    const sw = document.createElement("span");
+    sw.className = "swatch"; sw.style.background = sectorColor(name);
+    const txt = document.createElement("span");
+    const n = sectorData.baskets && sectorData.baskets[name]
+      ? sectorData.baskets[name].length : "?";
+    txt.textContent = name + " (" + n + ")";
+    label.append(cb, sw, txt);
+    box.appendChild(label);
+  });
+}
+function applySectorPoint(p) {
+  if (!p || !p.date || !p.returns) return;
+  if (!sectorData) { pendingSectorPoint = p; return; }
+  const dates = sectorData.dates;
+  const last = dates[dates.length - 1];
+  if (p.date < last) return;
+  const append = p.date > last;
+  const prevIdx = append ? dates.length - 1 : dates.length - 2;
+  if (prevIdx < 0) return;
+  if (append) dates.push(p.date);
+  for (const [name, values] of Object.entries(sectorData.sectors)) {
+    const prev = values[prevIdx];
+    const r = p.returns[name];
+    const next = prev === null || prev === undefined ? null
+      : (typeof r === "number" ? prev * (1 + r) : prev);
+    if (append) values.push(next);
+    else if (next !== null) values[values.length - 1] = next;
+  }
+  if (append && sectorRange) applySectorRange(sectorRange);
+  if (activeSheet === "sector") drawSectors();
+}
+function buildSectorsJS(histories, targetDate) {
+  if (!sectorData || !sectorData.baskets) return null;
+  const returns = {};
+  for (const [name, codes] of Object.entries(sectorData.baskets)) {
+    const vals = [];
+    for (const code of codes) {
+      const s = histories.get(code);
+      if (!s) continue;
+      const i = s.dates.indexOf(targetDate);
+      if (i <= 0) continue;
+      const gap = (Date.parse(s.dates[i]) -
+        Date.parse(s.dates[i - 1])) / 86400000;
+      if (!(gap > 0 && gap <= 10) || !(s.closes[i - 1] > 0)) continue;
+      const r = s.closes[i] / s.closes[i - 1] - 1;
+      if (Math.abs(r) <= 0.30) vals.push(r);  // same outlier rule
+    }
+    if (vals.length) {
+      returns[name] = vals.reduce((a, b) => a + b, 0) / vals.length;
+    }
+  }
+  return Object.keys(returns).length
+    ? { date: targetDate, returns } : null;
+}
+function applySectorRange(n) {
+  sectorRange = n;
+  document.querySelectorAll("#sectorRanges button").forEach(b =>
+    b.classList.toggle("active", Number(b.dataset.bars) === n));
+  if (!sectorData) return;
+  const total = sectorData.dates.length;
+  sectorViewCount = n === 0 ? total : Math.min(n, total);
+  sectorViewStart = total - sectorViewCount;
+}
+function resizeSectors() {
+  const headerH = document.querySelector("header").offsetHeight;
+  const toolH = document.getElementById("sectorToolbar").offsetHeight;
+  const h = Math.max(380, window.innerHeight - headerH - toolH);
+  const w = document.getElementById("sectorChartWrap").clientWidth;
+  const dpr = window.devicePixelRatio || 1;
+  sectorCanvas.style.height = h + "px";
+  sectorCanvas.width = Math.round(w * dpr);
+  sectorCanvas.height = Math.round(h * dpr);
+  sectorCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  document.getElementById("sectorLegend").style.maxHeight = h + "px";
+  drawSectors();
+}
+function drawSectors() {
+  const c = sectorCtx, W = sectorCanvas.clientWidth;
+  const H = sectorCanvas.clientHeight;
+  if (!W || !H) return;
+  c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
+  const info = document.getElementById("sectorHoverInfo");
+  if (!sectorData) {
+    c.fillStyle = COLORS.dim; c.font = "14px Arial";
+    c.fillText("Đang tải dữ liệu ngành...", 12, 30);
+    return;
+  }
+  const dates = sectorData.dates, total = dates.length;
+  sectorViewCount = Math.max(10, Math.min(total, sectorViewCount));
+  sectorViewStart = Math.max(0,
+    Math.min(total - sectorViewCount, sectorViewStart));
+  const i0 = Math.floor(sectorViewStart);
+  const i1 = Math.min(total - 1,
+    Math.ceil(sectorViewStart + sectorViewCount - 1));
+  const left = 6, right = W < 700 ? 92 : 158, top = 10, bot = H - 24;
+  const plotW = W - left - right;
+  const x = i => left + (i - sectorViewStart + 0.5) /
+    sectorViewCount * plotW;
+  // Rebased % per enabled sector, base = first visible value.
+  const lines = [];
+  let lo = 0, hi = 0;
+  for (const name of sectorNames()) {
+    if (!sectorOn.has(name)) continue;
+    const values = sectorData.sectors[name];
+    let base = null;
+    for (let i = i0; i <= i1 && base === null; i++) base = values[i];
+    if (!base) continue;
+    const pct = i => values[i] === null || values[i] === undefined
+      ? null : 100 * (values[i] / base - 1);
+    for (let i = i0; i <= i1; i++) {
+      const v = pct(i);
+      if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }
+    lines.push({ name, pct, color: sectorColor(name) });
+  }
+  const status = document.getElementById("sectorStatus");
+  if (status) {
+    status.textContent = dates[i0].slice(8, 10) + "/" +
+      dates[i0].slice(5, 7) + "/" + dates[i0].slice(0, 4) + " → " +
+      dates[i1].slice(8, 10) + "/" + dates[i1].slice(5, 7) + "/" +
+      dates[i1].slice(0, 4) + " · " + lines.length + " ngành · 0% = đầu kỳ";
+  }
+  if (!lines.length) {
+    c.fillStyle = COLORS.dim; c.font = "14px Arial";
+    c.fillText("Chưa bật ngành nào — chọn ở cột phải.", 12, 30);
+    info.style.display = "none";
+    return;
+  }
+  const pad = Math.max(2, (hi - lo) * 0.06); lo -= pad; hi += pad;
+  const y = v => top + (hi - v) / (hi - lo) * (bot - top);
+  // Grid + % axis (nice steps)
+  const rawStep = (hi - lo) / 8;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag)
+    .find(s => s >= rawStep) || 10 * mag;
+  c.font = "11px Arial"; c.textBaseline = "middle";
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    c.strokeStyle = Math.abs(v) < step / 100 ? "#777" : COLORS.grid;
+    c.lineWidth = 1;
+    c.beginPath(); c.moveTo(left, y(v)); c.lineTo(left + plotW, y(v));
+    c.stroke();
+    c.fillStyle = COLORS.dim; c.textAlign = "left";
+    c.fillText((v > 0 ? "+" : "") +
+      (Math.abs(v) < 10 && step < 1 ? v.toFixed(1) : Math.round(v)) + "%",
+      left + 3, y(v) - 7);
+  }
+  // Date axis
+  c.fillStyle = COLORS.dim; c.textAlign = "center";
+  c.textBaseline = "top";
+  const span = i1 - i0;
+  for (let k = 0; k <= 8; k++) {
+    const i = Math.round(i0 + span * k / 8);
+    const d = dates[i];
+    c.fillText(span > 900 ? d.slice(0, 4)
+      : span > 140 ? d.slice(5, 7) + "/" + d.slice(0, 4)
+      : d.slice(8, 10) + "/" + d.slice(5, 7), x(i), bot + 5);
+  }
+  // Lines
+  const endLabels = [];
+  for (const line of lines) {
+    c.strokeStyle = line.color; c.lineWidth = 1.8;
+    c.beginPath();
+    let started = false, lastV = null;
+    for (let i = i0; i <= i1; i++) {
+      const v = line.pct(i);
+      if (v === null) { started = false; continue; }
+      if (!started) { c.moveTo(x(i), y(v)); started = true; }
+      else c.lineTo(x(i), y(v));
+      lastV = v;
+    }
+    c.stroke();
+    if (lastV !== null) {
+      endLabels.push({ name: line.name, color: line.color,
+        v: lastV, y: y(lastV) });
+    }
+  }
+  // End labels, de-overlapped
+  endLabels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < endLabels.length; i++) {
+    endLabels[i].y = Math.max(endLabels[i].y, endLabels[i - 1].y + 13);
+  }
+  c.font = "bold 11px Arial"; c.textAlign = "left";
+  c.textBaseline = "middle";
+  for (const l of endLabels) {
+    const ly = Math.max(top + 6, Math.min(bot - 6, l.y));
+    c.fillStyle = l.color;
+    c.fillText((SECTOR_SHORT[l.name] || l.name) + " " +
+      (l.v >= 0 ? "+" : "") + l.v.toFixed(1) + "%",
+      left + plotW + 5, ly);
+  }
+  // Crosshair + sorted hover box
+  if (sectorHover >= i0 && sectorHover <= i1) {
+    c.strokeStyle = "#888"; c.setLineDash([4, 4]); c.lineWidth = 1;
+    c.beginPath(); c.moveTo(x(sectorHover), top);
+    c.lineTo(x(sectorHover), bot); c.stroke(); c.setLineDash([]);
+    const rows = lines.map(l => ({ name: l.name, color: l.color,
+      v: l.pct(sectorHover) })).filter(r => r.v !== null)
+      .sort((a, b) => b.v - a.v);
+    const d = dates[sectorHover];
+    info.innerHTML = "<b>" + d.slice(8, 10) + "/" + d.slice(5, 7) +
+      "/" + d.slice(0, 4) + "</b><br>" + rows.map(r =>
+        '<span style="color:' + r.color + '">■</span> ' +
+        (SECTOR_SHORT[r.name] || r.name) + " " +
+        (r.v >= 0 ? "+" : "") + r.v.toFixed(1) + "%").join("<br>");
+    info.style.display = "block";
+    info.style.left = (x(sectorHover) > plotW * 0.62
+      ? Math.max(8, x(sectorHover) - 190) : x(sectorHover) + 12) + "px";
+  } else {
+    info.style.display = "none";
+  }
+}
+[["1M", 21], ["3M", 63], ["6M", 126], ["1Y", 252], ["3Y", 756],
+ ["5Y", 1260], ["Tối đa", 0]].forEach(([label, n]) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = label; b.dataset.bars = n;
+  if (n === sectorRange) b.className = "active";
+  b.onclick = () => { applySectorRange(n); drawSectors(); };
+  document.getElementById("sectorRanges").appendChild(b);
+});
+document.getElementById("sectorAll").onclick = () => {
+  sectorOn = new Set(sectorNames()); buildSectorLegend(); drawSectors();
+};
+document.getElementById("sectorNone").onclick = () => {
+  sectorOn = new Set(); buildSectorLegend(); drawSectors();
+};
+let sectorDragX = null, sectorDragStart = 0;
+function sectorPosToIndex(clientX) {
+  const rect = sectorCanvas.getBoundingClientRect();
+  const right = rect.width < 700 ? 92 : 158;
+  return sectorViewStart + (clientX - rect.left - 6) /
+    (rect.width - 6 - right) * sectorViewCount - 0.5;
+}
+sectorCanvas.addEventListener("pointerdown", e => {
+  sectorCanvas.setPointerCapture(e.pointerId);
+  sectorDragX = e.clientX; sectorDragStart = sectorViewStart;
+});
+sectorCanvas.addEventListener("pointermove", e => {
+  if (!sectorData) return;
+  if (sectorDragX !== null) {
+    const rect = sectorCanvas.getBoundingClientRect();
+    const right = rect.width < 700 ? 92 : 158;
+    sectorViewStart = sectorDragStart - (e.clientX - sectorDragX) /
+      (rect.width - 6 - right) * sectorViewCount;
+    drawSectors();
+    return;
+  }
+  const idx = Math.round(sectorPosToIndex(e.clientX));
+  sectorHover = idx >= 0 && idx < sectorData.dates.length ? idx : -1;
+  drawSectors();
+});
+["pointerup", "pointercancel"].forEach(ev =>
+  sectorCanvas.addEventListener(ev, () => { sectorDragX = null; }));
+sectorCanvas.addEventListener("pointerleave", () => {
+  sectorHover = -1; sectorDragX = null; drawSectors();
+});
+sectorCanvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (!sectorData) return;
+  const idx = sectorPosToIndex(e.clientX);
+  const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+  const newCount = Math.max(10,
+    Math.min(sectorData.dates.length, sectorViewCount * factor));
+  sectorViewStart = idx - (idx - sectorViewStart) * newCount /
+    sectorViewCount;
+  sectorViewCount = newCount;
+  drawSectors();
 }, { passive: false });
 
 // ---- controls ----

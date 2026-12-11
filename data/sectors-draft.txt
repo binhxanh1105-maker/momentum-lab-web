@@ -1,0 +1,81 @@
+DANH SÁCH NGÀNH NHÁP — MomentumLab (chờ Van xác nhận, chưa vẽ biểu đồ)
+Nguồn: danh sách niêm yết VNDirect api-finfo (1.516 mã 3 ký tự HOSE/HNX/UPCoM, 11/12/2026) + phân ngành ICB cấp 4 của Vietcap (iq.vietcap.com.vn search-bar); VNDirect api-finfo không có trường ngành. Gộp ICB cấp 4 thành 24 ngành thực dụng; tách tay Khu công nghiệp/Cao su/Thủy sản. Mỗi mã một ngành chính.
+Dấu * = GTGD trung bình 20 phiên < 1 tỷ (thanh khoản thấp); ? = không lấy được giá gần đây. Đề xuất mặc định chỉ số ngành chỉ gồm mã không dấu * (GTGD TB20 >= 1 tỷ), nhưng cần Van chốt riêng các ngành mỏng: Bảo hiểm và Nước & môi trường chỉ còn 1 mã đạt ngưỡng, Thủy sản 2 mã, Dược & y tế 3 mã; với các ngành này có thể hạ ngưỡng hoặc lấy tối thiểu 5-10 mã thanh khoản cao nhất ngành để đường không biến thành một cổ phiếu. List đầy đủ giữ nguyên để Van quyết.
+
+1. Ngân hàng — 28 mã (25 mã GTGD TB20 >= 1 tỷ)
+   ABB, ACB, BAB*, BID, BVB, CTG, EIB, HDB, KLB, LPB, MBB, MSB, NAB, NVB, OCB, PCB, PGB*, SGB, SHB, SSB, STB, TCB, TPB, VAB, VBB*, VCB, VIB, VPB
+
+2. Chứng khoán & tài chính khác — 48 mã (27 mã GTGD TB20 >= 1 tỷ)
+   AAS, ABW*, AGR, APG*, APS, ART*, BMS*, BSI, BVS, CSI*, CTS, DCV*, DSC*, DSE, EVF, EVS*, F88, FTS, HAC*, HBS*, HCM, IVS*, KAI, LPS, MBS, ORS, PHS*, PSI*, SBS*, SHS, SSI, TCI*, TCX, TIN, TVB*, TVC*, TVS, UPS*, VCI, VCK, VDS, VFS, VIG*, VIX, VND, VPX, VUA*, WSS*
+
+3. Bảo hiểm — 13 mã (1 mã GTGD TB20 >= 1 tỷ)
+   ABI*, AIC*, BHI*, BIC*, BLI*, BMI*, BVH, MIG*, PGI*, PRE*, PTI*, PVI*, VNR*
+
+4. Bất động sản — 108 mã (32 mã GTGD TB20 >= 1 tỷ)
+   AAV, AGG, API*, BTH*, BVL*, CCL*, CCS*, CEO, CK8*, CKG*, CNT*, CRE, CRV*, D11*, DCH*, DIG, DIH*, DRH*, DTA*, DTD*, DTR*, DXG, DXS, EFI*, FCC*, FDC*, FIR*, HAR*, HD2*, HD6*, HD8*, HDC, HKT, HLD*, HPX, HQC, HRB*, HTN, HU6*, IDJ*, ITC*, KDH, KHG, KOS, KSF, LDG*, LEC*, LGL*, LMH*, LSG*, MA1*, MBT*, MGR*, NBB*, NDN*, NLG, NRC, NTL, NVL, NVT*, OGC*, PDR, PIV*, PPI*, PRT*, PTL*, PV2*, PVL*, PVR*, PWA*, PXA*, QCG*, RCL*, RGG*, SCR, SGR*, SID*, SJS, SSH*, TAL, TBR*, TCH, TDC*, TDH*, TEG*, TET*, THD, TID*, TIG, TIX*, TN1*, TV6*, V21*, VC3, VCR*, VEF*, VES*, VGV*, VHD*, VHM, VIC, VNI*, VPH*, VPI, VPR*, VRC*, VRE, XDH*
+
+5. Khu công nghiệp — 18 mã (6 mã GTGD TB20 >= 1 tỷ)
+   BCM, D2D*, HPI*, IDC, IDV*, IJC, ITA*, KBC, LHG*, NTC*, PXL*, SIP, SZB*, SZC, SZG*, SZL*, TIP*, VRG*
+
+6. Xây dựng — 189 mã (22 mã GTGD TB20 >= 1 tỷ)
+   ACS*, ALV*, BAX*, BCE*, BOT*, C47*, C4G*, C69, C92*, CC1*, CCC*, CCV*, CDC, CDO*, CDR*, CH5*, CI5*, CID*, CIG*, CII, CIP*, CMS*, CNN*, CSC*, CT3*, CT6*, CTD, CTI, CTR, CTX*, CX8*, DC1*, DC2*, DC4*, DCF*, DFF*, DLG, DLR*, DPG, DSH*, DVW*, E12*, E29*, EIC*, EVG, FCN, G36*, GDH*, GH3*, GTS*, H11*, HAN*, HAS*, HBC, HC1*, HC3*, HCI*, HEJ*, HFB*, HHV, HID, HMS*, HTI*, HU1*, HU3*, HU4*, HUB*, HVH, ICC*, ICG*, ICI*, ICN*, INC*, KDM*, KTT*, L12*, L14, L18*, L40, L43*, L45*, L61*, LAI*, LCD*, LCG, LG9*, LGC*, LHC*, LIG*, LM3*, LM8*, LQN*, LUT*, MCG*, MCO*, MEC*, MES*, MST, NAC*, NDX*, NHA*, PC1, PCC*, PEN*, PFL*, PHC*, PHH*, PLA*, PLE*, PNT*, PSB*, PTC*, PTD*, PTO*, PVH*, PVV*, PVX*, PVY*, PXI*, PXM*, PXS*, PXT*, QCC*, QNT*, QTC*, RCC*, S12*, S55*, S72*, S74*, S99*, SC5*, SCG, SCI*, SD2*, SD3*, SD4*, SD5*, SD6*, SD7*, SD8*, SD9*, SDD*, SDP*, SDT*, SDU*, SIG*, SJE*, SJG*, SJM*, SNZ*, SVN*, TA6*, TA9*, TCD*, TCK*, TED*, TGG*, TL4*, TS3*, TSA*, TTL*, TVG*, TVH*, UDC*, UDJ*, UMC*, USC*, V12*, VC1*, VC2*, VC6*, VC7*, VC9*, VCC*, VCE*, VCG, VE1*, VE3*, VE4*, VE9*, VIW, VMC*, VNE*, VPC*, VSI*, VVN*, VW3*, XLV*
+
+7. Vật liệu xây dựng — 110 mã (17 mã GTGD TB20 >= 1 tỷ)
+   ACC*, ACE*, ADP*, AMY, BCC*, BDT*, BHC*, BMK*, BMP, BT6*, BTD*, BTN*, BTS*, C32*, CCM*, CDG*, CGV*, CHC*, CLH*, CMD*, CMI*, CQT*, CRC, CVT*, DAC*, DCR*, DCT*, DDB*, DGT*, DHA, DIC*, DID*, DKG*, DND*, DNP*, DSG*, DTC*, DVG*, DXV*, FCM*, FIC*, FID*, GEL, GKM*, GMH*, GMX*, GND*, HAM*, HCC*, HDA, HLY*, HMR*, HOM*, HPP*, HSP*, HT1, HVX*, ILA*, KPF*, KSB, KSQ*, LBM*, LIC*, MBG*, MCC*, MDG*, MVC*, NAV*, NHC*, NNC, NTP, NXT*, PCM*, PDB*, PTE*, QNC*, RYG, SCC*, SCJ*, SCL, SDN*, SDY*, SIV*, TCR*, TDF*, THG*, TLD, TMX*, TNT, TRT*, TTB*, TTC*, TTZ*, TVA*, TXM*, VCS*, VCX*, VGC, VHH*, VHL*, VIT, VLB, VMK*, VTA*, VTV*, VXB*, X77*, XMC*, XMD*, YBC*
+
+8. Thép & kim loại — 45 mã (8 mã GTGD TB20 >= 1 tỷ)
+   BCA*, BVG*, CBI*, CLI, DFC*, DTL*, GDA*, HLA*, HMC*, HMG*, HPG, HSG, HSV*, ITQ*, KKC*, KMT*, KTL*, KVC*, MEL*, NHV*, NKG, NSH*, PAS*, POM*, SHA*, SHI, SMC*, SSM*, TDS*, TIS*, TKU*, TLH*, TMG*, TNA*, TNB*, TNI, TNS*, TTH*, TTS*, TVN, VCA*, VDT*, VGL*, VGS, VLS*
+
+9. Dầu khí & xăng dầu — 44 mã (8 mã GTGD TB20 >= 1 tỷ)
+   ASP*, BMF*, BSR, CCI*, CNG*, DDG*, DVC*, GAS, GCB*, HFC*, HTC*, MTG*, OIL, PCF*, PCG*, PEG*, PEQ*, PGC*, PGD*, PGS*, PJC*, PLX, PMG*, PND*, POB*, POS*, POV*, PPT*, PPY*, PTH*, PTV*, PTX*, PVB*, PVC, PVD, PVE*, PVG*, PVS, SFC*, TDG*, TLP*, TMC*, TOS, VMG*
+
+10. Điện — 54 mã (9 mã GTGD TB20 >= 1 tỷ)
+   ANI*, AVC*, BGE*, BHA*, BSA*, BTP*, CHP*, DNC*, DNH*, DRL*, DTK*, GEG, GHC*, GSM*, HDG, HIO*, HJS*, HNA*, HND*, HPD*, ISH*, KHP*, NBP*, ND2*, NED*, NT2, NTH*, PGV*, PIC*, POW, PPC*, QPH*, QTP, REE, S4A*, SBA*, SBH*, SBM*, SEB*, SHP*, SJD, SMA*, SP2*, SVH*, TBC*, TDB*, TMP*, TTA, TTE*, UIC*, VCP, VPD*, VSH*, XMP*
+
+11. Nước & môi trường — 84 mã (1 mã GTGD TB20 >= 1 tỷ)
+   BDW*, BGW*, BMD*, BNW*, BRS*, BTU*, BTW*, BWA*, BWE, BWS*, CHS*, CLW*, CMW*, CTW*, DNA*, DNE*, DNN*, DNW*, DUS*, DWC*, DWS*, EGL*, GDW*, GLW*, HDW*, HEP*, HPW*, HWS*, KHW*, LAW*, LDW*, LKW*, MBN*, MDA*, MLC*, MND*, MPY*, MQB*, MQN*, MTB*, MTH*, MTL*, MTV*, NAU*, NAW*, NBT*, NBW*, NDW*, NLS*, NNT*, NQB*, NQN*, NSL*, NTW*, NUE*, NVP*, PJS*, PMW*, PWS*, QNU*, QNW*, SDV*, SII*, STW*, SZE*, TAW*, TBW*, TDM*, TDW*, THN*, THU*, THW*, TNW*, TOW*, TQW*, UCT*, UDL*, UPC*, USD*, VAV*, VLP*, VLW*, VPW*, VWS*
+
+12. Công nghệ & viễn thông — 35 mã (5 mã GTGD TB20 >= 1 tỷ)
+   ABC*, CKV*, CMG, CMT*, ELC, FOX, FPT, HPT*, HVA*, ICT*, ITD*, KST*, LTC*, MFS*, ONE*, PAI*, PIA*, PMJ*, PMT*, POT*, PTP*, SAM*, SBD*, SGT*, SMT*, ST8*, TST*, TTN*, UNI*, VEC*, VGI, VIE*, VLA*, VTC*, VTE*
+
+13. Bán lẻ & phân phối — 27 mã (7 mã GTGD TB20 >= 1 tỷ)
+   AFX*, AGX*, AST*, BTT*, CEN*, CMV*, COM*, CPH*, DGW, DKC*, DMX, FHN*, FRT, HFX*, HTM*, HTT*, KGM*, MWG, PET, PIT*, PSD, SAS, SBV*, SVT*, TH1*, THS*, TOP*
+
+14. Thực phẩm & đồ uống — 95 mã (15 mã GTGD TB20 >= 1 tỷ)
+   AGM*, AIG*, ANT*, APF*, BBM*, BCF*, BHG*, BHH*, BHK*, BHN*, BHP*, BLT*, BMV*, BNA*, BQB*, BSD*, BSH*, BSL*, BSP*, BSQ*, BTB*, C22*, CAN*, CBS*, CFV*, CLC*, CLX*, CMF*, CMM*, CMN*, CPA*, CTP*, FCS*, FGL*, GCF, HAD*, HAF*, HAT*, HAV*, HBH*, HHB*, HHC*, HJC*, HKB*, HLB*, HNF*, HNM, HNR*, HSL, IDP*, IFS*, KDC, KTC*, KTS, LAF*, LSS*, MCF*, MCH, MCM*, MML, MSN, NAF, NCS*, NST*, OCH*, PAN, PRO*, QHW*, QNS, SAB, SAF*, SB1*, SBB*, SBL*, SBT, SCD*, SEP*, SGC*, SKH*, SKN*, SKV*, SLS*, SMB*, STD*, TFC*, THB*, TT6*, VCF*, VDL*, VHF*, VNM, VSF, VSN*, VTJ*, WSB*
+
+15. Thủy sản — 28 mã (2 mã GTGD TB20 >= 1 tỷ)
+   AAM*, ABT*, ACL*, AGF*, ANV, APT*, ATA*, BLF*, CAD*, CAT*, CCA*, CMX*, DAT*, FMC*, ICF*, IDI*, JOS*, KHS*, MPC*, SEA*, SNC*, SPD*, SPH*, SPV*, THP*, UXC*, VHC, VNH*
+
+16. Nông nghiệp & chăn nuôi — 23 mã (8 mã GTGD TB20 >= 1 tỷ)
+   AAN, ASM*, BAF, BIG*, CNA*, DBC, DMN*, HAG, HGI, HNG, HPA, MLS*, NCG*, NSC*, NSS*, PSL*, SJ1*, SSC*, TAR*, TCJ*, TCO, VLC*, VUG*
+
+17. Dệt may & giày dép — 48 mã (4 mã GTGD TB20 >= 1 tỷ)
+   A32*, AAT*, ADS*, AG1*, BDG*, BMG*, DCG*, DM7*, EVE*, FTM*, G20*, GIL*, GMC*, GTD*, HDM*, HLT*, HNI*, HSM*, HTG*, HUG*, KMR*, M10*, MGG*, MNB*, MPT*, MSH, NDT*, NJC*, NTT*, PPH*, PTG*, SGI*, SPB*, STK*, SVD*, TCM, TDT*, THM*, TNG, TTG*, TVT*, VDG*, VDN*, VGG*, VGT, VTI*, X20*, X26*
+
+18. Cao su — 15 mã (5 mã GTGD TB20 >= 1 tỷ)
+   BRC*, BRR*, DPR, DRG*, DRI, GVR, HRC*, IRC*, MH3*, PHR, RBC*, RTB*, SBR*, TNC*, TRC
+
+19. Hóa chất, phân bón & nhựa — 54 mã (12 mã GTGD TB20 >= 1 tỷ)
+   AAA, ABS*, APP*, AVG*, BFC, BQP*, BT1*, CPC*, CSV, DCM, DDV, DGC, DHB*, DOC*, DPM, DTT*, ECO*, GER*, HCD*, HII, HMD*, HNP*, HPH*, HVT*, LAS, LNC*, NFC*, NHH*, NSG*, PAT*, PCE*, PCH, PGN*, PLC, PLP*, PMB*, PSE*, PSW*, PVO*, QBS*, SFG*, SPC*, TPC*, TSC*, V68*, VAF*, VET*, VFG*, VNP*, VNY*, VPS*, VTQ*, VTZ, VXP*
+
+20. Vận tải, cảng & logistics — 115 mã (17 mã GTGD TB20 >= 1 tỷ)
+   ACV, ALC*, ASG*, CAG*, CCP*, CCR*, CCT*, CDN*, CIA*, CLL*, CMP*, CPI*, CQN, DDH*, DDM*, DL1*, DNL*, DOP*, DS3*, DVP*, DXP, EMS*, GIC*, GMD, GSP*, GTX*, HAH, HCT*, HHN*, HMH*, HNB*, HTV*, HVN, ILB*, ISG*, IST*, MAC*, MHC*, MVN*, NAP*, NAS*, NCT, NOS*, PAP*, PCT*, PDN*, PDV*, PHP, PJT*, PLO*, PNP*, PQN*, PRC*, PSC*, PSN*, PSP*, PTS*, PTT*, PVP, PVT, QNP*, QSP*, RAT*, SAC*, SCS, SFI*, SGN*, SGP*, SGS*, SHC*, SSG*, STG*, STS*, SWC*, TAB*, TCL*, TCW*, TJC*, TMS*, TNP*, TOT*, TR1*, TRS*, TRV*, TSG*, TUG*, ULG*, VBT*, VFC*, VFR*, VGP*, VGR, VIN*, VIP*, VJC, VLG*, VMS*, VMT*, VNA*, VNF*, VNL*, VNT*, VOS, VPA*, VSA*, VSC, VSE*, VSG*, VSM*, VST*, VTO, VTP, VTX*, WCS*, WTC*
+
+21. Dược & y tế — 61 mã (3 mã GTGD TB20 >= 1 tỷ)
+   AGP*, AMP*, AMV*, APC*, BCP*, BIO*, CDP*, CNC*, CVN*, DBD, DBM*, DBT*, DCL, DDN*, DHD*, DHG*, DHN*, DHT*, DMC*, DNM*, DP1*, DP2*, DP3*, DPH*, DPP*, DTG*, DTH*, DTP*, DVM*, DVN*, FIT, GPC*, HDP*, IMP*, JVC*, LDP*, MED*, MEF*, MKP*, MKV*, MRF*, MTP*, NDC*, NDP*, NHD*, NTF*, OPC*, PBC*, PMC*, PPP*, SPM*, SRA*, TNH*, TRA*, TTD*, TW3*, UPH*, VDP*, VHE*, VMD*, YTC*
+
+22. Khai khoáng & than — 37 mã (4 mã GTGD TB20 >= 1 tỷ)
+   AAH*, ACM*, AMC*, ATG*, BCB*, BKC*, BMC*, BMJ*, CLM*, CST, DHM*, GLC*, HGM*, HLC*, KCB*, KHD*, KSV, LCM*, LMC*, MDC*, MGC*, MIC*, MSR, MTA*, MVB*, NBC*, SHN*, SPI*, TD6*, THT*, TMB, TVD*, VBG*, VDB*, VIM*, VPG*, YBM*
+
+23. Công nghiệp, máy móc & gỗ giấy — 116 mã (19 mã GTGD TB20 >= 1 tỷ)
+   ACG*, AME*, APH*, APL*, BAL*, BBH*, BBS*, BPC*, BTG*, BXH*, CAP*, CJC*, CKA*, CKD*, CMC*, CMK*, CSM, CTB*, CTF, CTT*, DAS*, DHC, DHP*, DPC*, DRC*, EME*, EMG*, FBC*, FRC*, FRM*, FSO*, FT1*, FTI*, GEE, GEX, GGG*, GMA*, GTA*, GVT*, HAP*, HAX, HBD*, HHP, HHS, HLO*, HLS*, HPB*, HPO*, HTE*, HTL*, HUT, ILS*, IME*, INN*, ITS*, KIP*, L10*, L35*, L62*, L63*, LLM, LM7*, LMI*, LO5*, MCP, MDF*, MIE*, MZG, NAG*, NO1*, PAC, PBP*, PBT*, PHN*, PIS*, PMP*, PMS*, PTB, PTM*, QHD*, SAL*, SAV*, SBG, SCO*, SDG*, SDK*, SJF*, SRC*, SRF*, STP*, SVC*, SVG*, TAH*, TBD*, TDP, TGP*, TIE*, TKA*, TMT*, TPP, TSB*, TTF*, TYA*, UEM*, VBC*, VBH*, VCM*, VEA, VHG*, VID*, VIF*, VKC*, VMA*, VTB*, VTH*, VVS
+
+24. Tiêu dùng, truyền thông, du lịch & dịch vụ — 121 mã (9 mã GTGD TB20 >= 1 tỷ)
+   ABR*, ADC*, ADG*, ALT*, AMS, ARM*, ATS*, BBT*, BCV*, BED*, BEL*, BKG*, BLN*, BSG*, BTV*, BVN*, CAR*, CET*, CFM*, DAD*, DAE*, DAH*, DCS*, DLD*, DLT*, DNT*, DQC*, DSD*, DSN*, DSP*, DST, DTI*, DVV, DXL*, EBS*, ECI*, EID*, EIN*, FHS*, FOC*, GDT*, GLT*, GTT*, HEC*, HES*, HEV*, HGT*, HHG*, HOT*, HSA*, IBD*, ILC*, IN4*, IPA*, KHX*, KSD*, LBE*, LIX*, LPT*, MAS*, MTS*, NBE*, NET*, NHT*, NWT*, ODE*, ONW*, PDC*, PGT*, PNC*, PNG*, PNJ, PPE*, PPS*, PVM*, QST*, RAL*, RIC*, SDA*, SDC*, SED*, SFN*, SGD*, SGH*, SHE*, SKG*, SMN*, SRB*, STC*, STH*, STT*, TCT*, TLG, TPS*, TSD*, TSJ*, TTT*, TV1, TV2, TV3*, TV4*, TVM*, VCT*, VIR*, VNB*, VNC*, VNG*, VNS*, VNX*, VNZ*, VPL, VQC*, VTD*, VTG*, VTK*, VTM*, VTR*, VXT*, XHC*, XPH*, YEG
+
+NHÓM CHỦ ĐỀ CHỒNG LẤN (không phải ngành chính): Đầu tư công — 22 mã đề xuất
+   HHV, C4G*, FCN, VCG, LCG, HUT, G36*, DPG, CTI, CII, TV2, PC1, VNE*, S99*, KSB, DHA, NNC, VLB, BMC*, HT1, BCC*, HOM*
+   Gồm nhà thầu hạ tầng/giao thông/điện (HHV C4G FCN VCG LCG HUT G36 DPG CTI CII TV2 PC1 VNE S99) + đá/xi măng/vật liệu hưởng lợi (KSB DHA NNC VLB BMC HT1 BCC HOM). Các mã này vẫn nằm ở ngành chính Xây dựng/Vật liệu xây dựng/Khai khoáng; trên biểu đồ có thể bật như một đường chủ đề riêng. Van xác nhận thêm/bớt mã.
+
+PHƯƠNG PHÁP CHỈ SỐ NGÀNH ĐỀ XUẤT (dài nhất có thể, từ 2013): equal-weight — mỗi phiên lấy return trung bình của các mã trong ngành có dữ liệu phiên đó và phiên trước, tích lũy thành chỉ số rebased 100 tại điểm đầu kỳ xem; mã mới niêm yết tự tham gia từ khi có dữ liệu; phiên nào mã thiếu giá hoặc thiếu phiên trước để tính return thì mã không tham gia phiên đó. Rổ chỉ gồm mã còn niêm yết hôm nay, nên mã đã hủy niêm yết trước đây không có trong lịch sử. So sánh cùng thang % với VNINDEX, nút 1M/3M/6M/1Y/3Y/5Y/Tối đa, bật/tắt nhiều ngành cùng lúc. Giới hạn: survivorship bias (chỉ gồm mã còn niêm yết hôm nay nên lịch sử ngành thiên cao), equal-weight nhạy với mã nhỏ nên cần lọc thanh khoản, giá VNDirect từ 02/01/2013 và chỉ số VNINDEX từ 24/08/2017.

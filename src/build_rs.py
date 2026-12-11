@@ -183,6 +183,15 @@ def main():
     except Exception as exc:  # noqa: BLE001 - RS history already written
         print(f"WARNING: market core history failed ({exc}); "
               "keeping previous file.", file=sys.stderr)
+    # Sector indexes ride along the same way (copy in data/rs).
+    try:
+        from build_sectors import build_sectors_history
+        if build_sectors_history() != 0:
+            print("WARNING: sector history not updated; "
+                  "keeping previous file.", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - RS history already written
+        print(f"WARNING: sector history failed ({exc}); "
+              "keeping previous file.", file=sys.stderr)
 
     gvr = series.get("GVR")
     if gvr:

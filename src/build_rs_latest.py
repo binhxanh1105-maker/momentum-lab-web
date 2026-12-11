@@ -56,6 +56,7 @@ from datetime import datetime, timedelta, timezone
 from build_rs import (HISTORY_URL, LONG_PERIODS, SHORT_PERIODS,
                       UNIVERSE_PATH, percentile, raw_series, session)
 from market_core import latest_market_core
+from build_sectors import latest_sector_returns
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_PATH = os.path.join(ROOT, "data", "rs-latest.json")
@@ -388,6 +389,7 @@ def main():
     old_heatmap, old_heatmap_date = None, None
     old_cho1 = old_cho2 = old_market_up = None
     old_market_core = None
+    old_sectors = None
     try:
         with open(OUT_PATH, encoding="utf-8") as fh:
             old = json.load(fh)
@@ -402,6 +404,8 @@ def main():
             old_market_up = old["market_up"]
         if isinstance(old.get("market_core"), dict):
             old_market_core = old["market_core"]
+        if isinstance(old.get("sectors"), dict):
+            old_sectors = old["sectors"]
     except Exception:  # noqa: BLE001 - no/invalid old file: no UP/DN base
         pass
     heatmap, heatmap_date = None, None
@@ -461,6 +465,15 @@ def main():
                   file=sys.stderr)
     if market_core is None:
         market_core = old_market_core
+    sectors = None
+    if scan_ok:
+        try:
+            sectors = latest_sector_returns(histories, latest)
+        except Exception as exc:  # noqa: BLE001 - keep old sector point
+            print(f"WARNING: sectors failed ({exc}); keeping old.",
+                  file=sys.stderr)
+    if sectors is None:
+        sectors = old_sectors
     print(f"market_core={market_core}")
     print(f"market_up={market_up} cho_mua_1={None if cho1 is None else len(cho1)} "
           f"cho_mua_2={None if cho2 is None else len(cho2)}")
@@ -483,6 +496,7 @@ def main():
         "cho_mua_2": cho2,
         "market_up": market_up,
         "market_core": market_core,
+        "sectors": sectors,
     }
     text = json.dumps(payload, separators=(",", ":"))
     tmp = OUT_PATH + ".tmp"
