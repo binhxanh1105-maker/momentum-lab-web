@@ -24,7 +24,8 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_rs import HISTORY_FROM, HISTORY_URL, session  # noqa: E402
 from build_rs_latest import fetch_all_codes  # noqa: E402
-from market_core import CORE_EMAS, compute_market_core  # noqa: E402
+from market_core import (CORE_EMAS, VNMIDCAP_CODES,  # noqa: E402
+                         VNMIDCAP_SOURCE, compute_market_core)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_PATHS = [os.path.join(ROOT, "data", "market-core.json"),
@@ -68,6 +69,7 @@ def build_market_core_history():
     # Stream: full history for ~1500 tickers is too much to hold at
     # once, so count each ticker as it arrives and merge the counts.
     merged = {length: {} for length in CORE_EMAS}  # day -> [above, under]
+    merged_mid = {length: {} for length in CORE_EMAS}
     merged_buyab = {}  # day -> [total, a, b]
     fetched, failures = 0, []
     with ThreadPoolExecutor(max_workers=12) as pool:
@@ -87,6 +89,12 @@ def build_market_core_history():
                     cur = slot.setdefault(day, [0, 0])
                     cur[0] += part[f"ema{length}"]["above"][i]
                     cur[1] += part[f"ema{length}"]["under"][i]
+            for length in CORE_EMAS:
+                slot = merged_mid[length]
+                for i, day in enumerate(part["dates"]):
+                    cur = slot.setdefault(day, [0, 0])
+                    cur[0] += part["midcap"][f"ema{length}"]["above"][i]
+                    cur[1] += part["midcap"][f"ema{length}"]["under"][i]
             for i, day in enumerate(part["dates"]):
                 cur = merged_buyab.setdefault(day, [0, 0, 0])
                 cur[0] += part["buyab"]["total"][i]
@@ -106,6 +114,14 @@ def build_market_core_history():
             "above": [merged[length].get(d, [0, 0])[0] for d in dates],
             "under": [merged[length].get(d, [0, 0])[1] for d in dates],
         }
+    core["midcap"] = {}
+    for length in CORE_EMAS:
+        core["midcap"][f"ema{length}"] = {
+            "above": [merged_mid[length].get(d, [0, 0])[0] for d in dates],
+            "under": [merged_mid[length].get(d, [0, 0])[1] for d in dates],
+        }
+    core["midcap_universe"] = list(VNMIDCAP_CODES)
+    core["midcap_source"] = VNMIDCAP_SOURCE
     core["buyab"] = {
         "total": [merged_buyab.get(d, [0, 0, 0])[0] for d in dates],
         "a": [merged_buyab.get(d, [0, 0, 0])[1] for d in dates],
@@ -135,6 +151,11 @@ def build_market_core_history():
         under = core[f"ema{length}"]["under"][-1]
         print(f"EMA{length} {latest}: Above={above} Under={under} "
               f"Total={above + under}")
+    for length in CORE_EMAS:
+        above = core["midcap"][f"ema{length}"]["above"][-1]
+        under = core["midcap"][f"ema{length}"]["under"][-1]
+        print(f"VNMIDCAP EMA{length} {latest}: Above={above} "
+              f"Under={under} Total={above + under}")
     print(f"BuyAB {latest}: Total={core['buyab']['total'][-1]} "
           f"A={core['buyab']['a'][-1]} B={core['buyab']['b'][-1]}")
     print(f"Wrote market-core.json ({len(text)} bytes) "

@@ -879,6 +879,11 @@ async function runRsFallback(targetDate) {
       [code, values.get(code).long]));
     const [choMua1, choMua2] = buildChoMuaJS(histories, rsLongByCode);
     const marketCore = buildMarketCoreJS(histories, targetDate);
+    // Sector baskets live in sectors-index.json, which otherwise loads
+    // only when the Ngành sheet is opened. Load it before computing,
+    // or a scan run from the stock sheet silently yields no sector
+    // point and Ngành stays on the previous session.
+    await loadSectors();
     const sectors = buildSectorsJS(histories, targetDate);
     // A fresh snapshot may have arrived while computing; it wins.
     if (latestSnapshotDate && latestSnapshotDate >= targetDate) {
@@ -1530,6 +1535,19 @@ let coreRangeBars = 260;
 let coreLoading = false;
 let pendingCorePoint = null;
 
+// VNMIDCAP constituents (HOSE, ky thang 10/2026, effective
+// 16/11/2026): Market Core on the VNMIDCAP side counts ONLY
+// these 70 codes, same EMA/liquidity rules (Van, 2026-12-18).
+const VNMIDCAP_CODES = new Set([
+"ANV", "BAF", "BMP", "BSI", "BVH", "BWE", "CII", "CMG", "CTD",
+  "CTR", "CTS", "DBC", "DCM", "DGW", "DIG", "DPM", "DSE", "DXG",
+  "EIB", "EVF", "FRT", "FTS", "GEE", "GEX", "GMD", "HAG", "HAH",
+  "HCM", "HDG", "HHV", "HSG", "HT1", "KBC", "KDC", "KDH", "KOS",
+  "MSB", "NAB", "NKG", "NLG", "NT2", "NVL", "OCB", "PAN", "PC1",
+  "PDR", "PHR", "PLX", "PNJ", "POW", "PVD", "PVT", "REE", "SBT",
+  "SIP", "SJS", "TAL", "TCH", "TPB", "VCG", "VCI", "VCK", "VGC",
+  "VHC", "VIX", "VND", "VPI", "VPX", "VSC", "VTP"
+]);
 function buyABSignalJS(s, targetIdx) {
   // Port of src/market_core.py Buy A/B for one ticker at targetIdx.
   // BarCount > 100 and MA(C*V,20) >= 1,000,000 (1 ty VND) gate here;
@@ -1586,7 +1604,8 @@ function buyABSignalJS(s, targetIdx) {
 }
 function buildMarketCoreJS(histories, targetDate) {
   const point = { date: targetDate, ema20: [0, 0], ema50: [0, 0],
-    ema100: [0, 0], buyab: [0, 0, 0] };
+    ema100: [0, 0], buyab: [0, 0, 0],
+    midcap: { ema20: [0, 0], ema50: [0, 0], ema100: [0, 0] } };
   for (const [code, s] of histories) {
     if (code.length !== 3) continue;
     const i = s.dates.indexOf(targetDate);
@@ -1605,6 +1624,10 @@ function buildMarketCoreJS(histories, targetDate) {
       const ema = emaLast(s.closes.slice(0, i + 1), len);
       if (s.closes[i] > ema) point["ema" + len][0]++;
       else if (s.closes[i] < ema) point["ema" + len][1]++;
+      if (VNMIDCAP_CODES.has(code)) {
+        if (s.closes[i] > ema) point.midcap["ema" + len][0]++;
+        else if (s.closes[i] < ema) point.midcap["ema" + len][1]++;
+      }
     }
   }
   return point;
@@ -1612,10 +1635,16 @@ function buildMarketCoreJS(histories, targetDate) {
 function rebuildCoreByDate() {
   coreByDate = new Map();
   if (!coreSeries) return;
+  // VNMIDCAP side: core panes count only the 70 constituents when
+  // the midcap series is present; old JSON without it falls back
+  // to the whole-market series (never fake zeros). Buy A & B is
+  // always whole-market.
+  const src = (coreSymbol === "VNMIDCAP" && coreSeries.midcap)
+    ? coreSeries.midcap : coreSeries;
   coreSeries.dates.forEach((d, i) => coreByDate.set(d, {
-    ema20: [coreSeries.ema20.above[i], coreSeries.ema20.under[i]],
-    ema50: [coreSeries.ema50.above[i], coreSeries.ema50.under[i]],
-    ema100: [coreSeries.ema100.above[i], coreSeries.ema100.under[i]],
+    ema20: [src.ema20.above[i], src.ema20.under[i]],
+    ema50: [src.ema50.above[i], src.ema50.under[i]],
+    ema100: [src.ema100.above[i], src.ema100.under[i]],
     buyab: coreSeries.buyab
       ? [coreSeries.buyab.total[i], coreSeries.buyab.a[i],
          coreSeries.buyab.b[i]]
@@ -1632,27 +1661,48 @@ function applyMarketCorePoint(point) {
     coreSeries.buyab = { total: dates.map(() => 0),
       a: dates.map(() => 0), b: dates.map(() => 0) };
   }
-  if (point.date === last) {
-    const i = dates.length - 1;
+  if (point.midcap && !coreSeries.midcap) {
+    // History file predates the midcap series: pad with nulls so
+    // old sessions show no midcap data instead of fake zeros.
+    coreSeries.midcap = {};
+    for (const len of [20, 50, 100]) {
+      coreSeries.midcap["ema" + len] = {
+        above: dates.map(() => null), under: dates.map(() => null) };
+    }
+  }
+  const setAt = i => {
     for (const len of [20, 50, 100]) {
       coreSeries["ema" + len].above[i] = point["ema" + len][0];
       coreSeries["ema" + len].under[i] = point["ema" + len][1];
+      if (coreSeries.midcap) {
+        const m = point.midcap && point.midcap["ema" + len];
+        coreSeries.midcap["ema" + len].above[i] = m ? m[0] : null;
+        coreSeries.midcap["ema" + len].under[i] = m ? m[1] : null;
+      }
     }
     if (Array.isArray(point.buyab)) {
       coreSeries.buyab.total[i] = point.buyab[0];
       coreSeries.buyab.a[i] = point.buyab[1];
       coreSeries.buyab.b[i] = point.buyab[2];
     }
+  };
+  if (point.date === last) {
+    setAt(dates.length - 1);
   } else {
     dates.push(point.date);
     for (const len of [20, 50, 100]) {
-      coreSeries["ema" + len].above.push(point["ema" + len][0]);
-      coreSeries["ema" + len].under.push(point["ema" + len][1]);
+      coreSeries["ema" + len].above.push(0);
+      coreSeries["ema" + len].under.push(0);
+      if (coreSeries.midcap) {
+        coreSeries.midcap["ema" + len].above.push(null);
+        coreSeries.midcap["ema" + len].under.push(null);
+      }
     }
     const ba = Array.isArray(point.buyab) ? point.buyab : [0, 0, 0];
     coreSeries.buyab.total.push(ba[0]);
     coreSeries.buyab.a.push(ba[1]);
     coreSeries.buyab.b.push(ba[2]);
+    setAt(dates.length - 1);
   }
   rebuildCoreByDate();
   if (activeSheet === "core") drawCore();
@@ -1914,7 +1964,9 @@ function drawCore() {
     const pctAt = i => {
       const e = coreByDate.get(coreBars[i].date);
       if (!e) return null;
-      const [a, u] = e[key], total = a + u;
+      const [a, u] = e[key];
+      if (!isFinite(a) || !isFinite(u)) return null;
+      const total = a + u;
       return total > 0 ? [100 * a / total, 100 * u / total, a, u] : null;
     };
     c.font = "10px Arial"; c.textBaseline = "middle";
@@ -1972,7 +2024,9 @@ function drawCore() {
     const curPct = pctAt(curIdx);
     c.textAlign = "left"; c.textBaseline = "top";
     c.fillStyle = "#fff"; c.font = "bold 12px Arial";
-    let title = name + "  " + dmy;
+    let title = name +
+      (coreSymbol === "VNMIDCAP" && coreSeries && coreSeries.midcap
+        ? " (70 mã VNMIDCAP)" : "") + "  " + dmy;
     if (curPct) {
       title += "   " + curPct[2] + "  " + curPct[3] +
         "  " + fmt(curPct[0], 2) + "  " + fmt(curPct[1], 2) +
@@ -2103,6 +2157,7 @@ document.getElementById("sheetSector").onclick = () => setSheet("sector");
 function setCoreSymbol(name, code) {
   if (coreSymbol === name && coreBars.length) return;
   coreSymbol = name; coreCode = code; coreBars = []; coreHover = -1;
+  rebuildCoreByDate();
   document.getElementById("coreVNINDEX").classList
     .toggle("active", name === "VNINDEX");
   document.getElementById("coreVNMIDCAP").classList
@@ -2216,10 +2271,13 @@ let sectorData = null;        // {dates, sectors:{name:[...]}, baskets}
 let sectorOn = new Set(SECTOR_DEFAULT_ON);
 let sectorViewStart = 0, sectorViewCount = 1260, sectorHover = -1;
 let sectorRange = 1260, sectorLoading = false, pendingSectorPoint = null;
+let sectorLoadPromise = null;
 
-async function loadSectors() {
-  if (sectorData || sectorLoading) return;
+function loadSectors() {
+  if (sectorData) return Promise.resolve();
+  if (sectorLoadPromise) return sectorLoadPromise;
   sectorLoading = true;
+  sectorLoadPromise = (async () => {
   try {
     const r = await fetch("data/rs/sectors-index.json",
       { cache: "no-cache" });
@@ -2235,13 +2293,21 @@ async function loadSectors() {
       const p = pendingSectorPoint; pendingSectorPoint = null;
       applySectorPoint(p);
     }
+    // The fallback scan may have finished before this sheet was first
+    // opened; its sector point must still land on the history.
+    if (rsFallbackCache && rsFallbackCache.sectors) {
+      applySectorPoint(rsFallbackCache.sectors);
+    }
   } catch (e) {
     const el = document.getElementById("sectorStatus");
     if (el) el.textContent = "chưa có dữ liệu ngành (" + e.message + ")";
   } finally {
     sectorLoading = false;
+    sectorLoadPromise = null;
     if (activeSheet === "sector") drawSectors();
   }
+  })();
+  return sectorLoadPromise;
 }
 function sectorNames() {
   return sectorData ? Object.keys(sectorData.sectors) : [];

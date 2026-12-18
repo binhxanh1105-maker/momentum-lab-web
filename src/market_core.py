@@ -7,6 +7,14 @@ strictly above 10 billion VND: MA(C*V,10) > 10,000,000 in VNDirect
 units (C in thousand VND, V in shares). For EMA20/50/100 counted
 above when Close > EMA, under when Close < EMA; equal in neither.
 
+VNMIDCAP side (Van, 2026-12-18): the same Market Core rules, but
+counted ONLY on the 70 VNMIDCAP constituents below (HOSE size-index
+constituents, ky thang 10/2026, published 02/11/2026, effective
+16/11/2026). The current basket is applied to the whole history
+(the basket changes over time, like the sector baskets), so old
+sessions are an approximation with today's constituents. Buy A & B
+stays whole-market.
+
 Buy A & B (Van's "Buy A & B Dashboard Ranked by RS" AFL, counted
 per session instead of shown as cards): 3-char tickers, BarCount >
 100 at the session, liquidity MA(C*1000*V,20) >= 1 billion VND,
@@ -33,6 +41,23 @@ from collections import deque
 CORE_EMAS = (20, 50, 100)
 CORE_LIQ_MIN = 10_000_000  # strictly greater than 10 ty VND
 BUYAB_LIQ_MIN = 1_000_000  # MA(C*V,20) >= 1 ty VND
+
+VNMIDCAP_SOURCE = ("HOSE VNAllshare size-index constituents, "
+                   "ky thang 10/2026, published 02/11/2026, "
+                   "effective 16/11/2026")
+VNMIDCAP_CODES = (
+    "ANV", "BAF", "BMP", "BSI", "BVH", "BWE", "CII",
+    "CMG", "CTD", "CTR", "CTS", "DBC", "DCM", "DGW",
+    "DIG", "DPM", "DSE", "DXG", "EIB", "EVF", "FRT",
+    "FTS", "GEE", "GEX", "GMD", "HAG", "HAH", "HCM",
+    "HDG", "HHV", "HSG", "HT1", "KBC", "KDC", "KDH",
+    "KOS", "MSB", "NAB", "NKG", "NLG", "NT2", "NVL",
+    "OCB", "PAN", "PC1", "PDR", "PHR", "PLX", "PNJ",
+    "POW", "PVD", "PVT", "REE", "SBT", "SIP", "SJS",
+    "TAL", "TCH", "TPB", "VCG", "VCI", "VCK", "VGC",
+    "VHC", "VIX", "VND", "VPI", "VPX", "VSC", "VTP",
+)
+_VNMIDCAP_SET = frozenset(VNMIDCAP_CODES)
 
 
 def _ema(prev, value, length):
@@ -61,6 +86,7 @@ def compute_market_core(histories, start_date=None):
     10-bar liquidity window. Buy A/B counts start at BarCount > 100.
     """
     counts = {length: {} for length in CORE_EMAS}  # day -> [above, under]
+    counts_mid = {length: {} for length in CORE_EMAS}
     buyab = {}  # day -> [total, a, b]
     for code, bars in histories.items():
         if len(code) != 3 or not bars:
@@ -143,6 +169,12 @@ def compute_market_core(histories, start_date=None):
                         slot[0] += 1
                     elif close < emas[length]:
                         slot[1] += 1
+                    if code in _VNMIDCAP_SET:
+                        mslot = counts_mid[length].setdefault(day, [0, 0])
+                        if close > emas[length]:
+                            mslot[0] += 1
+                        elif close < emas[length]:
+                            mslot[1] += 1
             if (i >= 100 and (buy_a or buy_b)
                     and turnover20 / 20.0 >= BUYAB_LIQ_MIN):
                 slot = buyab.setdefault(day, [0, 0, 0])
@@ -158,6 +190,12 @@ def compute_market_core(histories, start_date=None):
         out[f"ema{length}"] = {
             "above": [counts[length].get(d, [0, 0])[0] for d in dates],
             "under": [counts[length].get(d, [0, 0])[1] for d in dates],
+        }
+    out["midcap"] = {}
+    for length in CORE_EMAS:
+        out["midcap"][f"ema{length}"] = {
+            "above": [counts_mid[length].get(d, [0, 0])[0] for d in dates],
+            "under": [counts_mid[length].get(d, [0, 0])[1] for d in dates],
         }
     out["buyab"] = {
         "total": [buyab.get(d, [0, 0, 0])[0] for d in dates],
@@ -178,6 +216,11 @@ def latest_market_core(histories):
             core[f"ema{length}"]["above"][-1],
             core[f"ema{length}"]["under"][-1],
         ]
+    point["midcap"] = {
+        f"ema{length}": [core["midcap"][f"ema{length}"]["above"][-1],
+                          core["midcap"][f"ema{length}"]["under"][-1]]
+        for length in CORE_EMAS
+    }
     point["buyab"] = [core["buyab"]["total"][-1],
                       core["buyab"]["a"][-1],
                       core["buyab"]["b"][-1]]
