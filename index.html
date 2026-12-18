@@ -133,8 +133,45 @@
   #stockCol { flex: 1 1 auto; min-width: 0; display: flex;
     flex-direction: column; }
   #fundWrap { display: grid; gap: 6px; padding: 6px;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    grid-template-columns: 1fr;
     background: #050505; border-top: 1px solid #333; }
+  /* IBD box overlaid top-left in the price pane, under the
+     "<SYM> - Daily" title, like the IBD chart layout. */
+  #ibdBox { position: absolute; left: 6px; top: 56px; z-index: 2;
+    width: 438px; max-width: calc(100% - 72px);
+    background: rgba(255,255,255,.94); color: #000;
+    border: 1px solid #000; padding: 4px 7px 3px;
+    font-size: 11.5px; line-height: 1.35; pointer-events: none;
+    font-variant-numeric: tabular-nums; }
+  #ibdBox:empty { display: none; }
+  #ibdBox .ibdGrid { display: grid; grid-template-columns: 196px 1fr;
+    gap: 10px; }
+  #ibdBox table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  #ibdBox th { color: #000; font-weight: 700; text-align: right;
+    padding: 0 2px; border-bottom: 1px solid #999; white-space: nowrap; }
+  #ibdBox td { text-align: right; padding: 0 2px; white-space: nowrap; }
+  #ibdBox th:first-child, #ibdBox td:first-child { text-align: left; }
+  #ibdBox .ratingList { display: block; }
+  #ibdBox .ratingItem { display: flex; justify-content: space-between;
+    gap: 8px; font-size: 11.5px; padding: 0; border-bottom: 0;
+    white-space: nowrap; }
+  #ibdBox .ratingItem .k { color: #000; }
+  #ibdBox .ratingItem .v { font-weight: 700; color: #000; }
+  #ibdBox .ratingItem .v.good { color: #007000; }
+  #ibdBox .ratingItem .v.bad { color: #c00000; }
+  #ibdBox .pos { color: #007000; }
+  #ibdBox .neg { color: #c00000; }
+  #ibdBox .na { color: #777; }
+  #ibdBox .ibdNote { font-size: 9.5px; color: #444; margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-height: 820px) {
+    #ibdBox { font-size: 10.5px; line-height: 1.25; }
+    #ibdBox table, #ibdBox .ratingItem { font-size: 10.5px; }
+  }
+  @media (max-width: 640px) {
+    #ibdBox { width: calc(100% - 12px); max-width: none; top: 70px; }
+    #ibdBox .ibdGrid { grid-template-columns: 168px 1fr; gap: 6px; }
+  }
   .fundPanel { border: 1px solid #444; border-radius: 6px;
     background: #0a0a0a; padding: 6px 8px; min-width: 0; }
   .fundTitle { font-size: 13px; font-weight: 700; color: #fff;
@@ -213,7 +250,7 @@
 </header>
 <div id="layout">
   <div id="stockCol">
-    <div id="chartWrap"><canvas id="chart"></canvas></div>
+    <div id="chartWrap"><canvas id="chart"></canvas><div id="ibdBox"></div></div>
     <div id="fundWrap"><div class="fundPanel"><div class="fundEmpty">đang tải dữ liệu cơ bản...</div></div></div>
   </div>
   <aside id="choMua">
@@ -1125,6 +1162,7 @@ function weightedScore(parts) {
 }
 function renderFundamentals() {
   const wrap = document.getElementById("fundWrap");
+  const ibdBox = document.getElementById("ibdBox");
   if (!wrap) return;
   const finish = () => {
     if (wrap.offsetHeight !== lastFundHeight) {
@@ -1133,6 +1171,7 @@ function renderFundamentals() {
     }
   };
   if (!fundamentalsData) {
+    if (ibdBox) ibdBox.innerHTML = "";
     wrap.innerHTML = '<div class="fundPanel"><div class="fundEmpty">' +
       "đang tải dữ liệu cơ bản...</div></div>";
     loadFundamentals();
@@ -1140,6 +1179,7 @@ function renderFundamentals() {
     return;
   }
   if (fundamentalsData.error) {
+    if (ibdBox) ibdBox.innerHTML = "";
     wrap.innerHTML = '<div class="fundPanel"><div class="fundEmpty">' +
       "chưa tải được dữ liệu cơ bản (" + escHtml(fundamentalsData.error) +
       ")</div></div>";
@@ -1148,6 +1188,7 @@ function renderFundamentals() {
   }
   const entry = fundamentalsData.tickers[symbol];
   if (!entry) {
+    if (ibdBox) ibdBox.innerHTML = "";
     wrap.innerHTML = '<div class="fundPanel"><div class="fundEmpty">' + symbol +
       " không nằm trong universe 364 mã — chưa có dữ liệu cơ bản/xếp hạng" +
       "</div></div>";
@@ -1206,9 +1247,8 @@ function renderFundamentals() {
       (peRel != null ? " (" + fmtNum(peRel, 1) + "× median)" : "") : "—"),
     item("Mkt Cap", mktCapTxt),
     item("Shares", sharesTxt),
-    item("Funds (Tổ chức)", entry.funds_pct != null
+    item("Funds", entry.funds_pct != null
       ? fmtNum(entry.funds_pct, 1) + "%" : "—"),
-    item("RS Long", rsLong != null ? rsLong : "—", ratingClass(rsLong)),
   ].join("");
 
   // Annual table: Year | EPS | YoY | Price High | Price Low (nghìn đồng,
@@ -1220,11 +1260,9 @@ function renderFundamentals() {
     if (!cur) hlByYear.set(year, { h: b.h, l: b.l });
     else { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); }
   }
-  const annualRows = entry.annual.map((a, i) => {
-    const prev = i > 0 ? entry.annual[i - 1] : null;
+  const annualRows = entry.annual.map(a => {
     const hl = hlByYear.get(a[0]);
     return "<tr><td>" + a[0] + "</td><td>" + fmtNum(a[1]) + "</td><td>" +
-      fmtSignedPct(prev ? yoyPct(a[1], prev[1]) : null) + "</td><td>" +
       (hl ? fmtNum(hl.h, 1) : "—") + "</td><td>" +
       (hl ? fmtNum(hl.l, 1) : "—") + "</td></tr>";
   }).join("");
@@ -1249,19 +1287,21 @@ function renderFundamentals() {
       "), không xếp hạng</span>" : "";
   const updatedTxt = fundamentalsData.updated_at
     ? fundamentalsData.updated_at.slice(0, 10) : "";
+  if (ibdBox) {
+    ibdBox.innerHTML =
+      '<div class="ibdGrid"><table><tr><th>Year</th><th>EPS (đ)</th>' +
+      "<th>High</th><th>Low</th></tr>" + annualRows + "</table>" +
+      '<div class="ratingList">' + ratings + "</div></div>" +
+      '<div class="ibdNote">' + escHtml(entry.group) + " · BCTC " +
+      escHtml(entry.latest_period || "—") + staleTxt +
+      " · Funds = % tổ chức · Rating kiểu IBD / 364 mã" +
+      (group ? " · Group RS: " + escHtml(group.groupName) + " (" +
+        group.members + " mã)" : "") +
+      " · Vietcap IQ" + (updatedTxt ? " " + updatedTxt : "") + "</div>";
+  }
   wrap.innerHTML =
     '<section class="fundPanel"><div class="fundTitle">' + symbol +
-    ' <span class="dim">' + escHtml(entry.group) + " · BCTC " +
-    escHtml(entry.latest_period || "—") + staleTxt + "</span></div>" +
-    '<div class="ibdGrid"><table><tr><th>Year</th><th>EPS (đ)</th><th>YoY</th>' +
-    "<th>High</th><th>Low</th></tr>" + annualRows + "</table>" +
-    '<div class="ratingList">' + ratings + "</div></div>" +
-    '<div class="fundNote">Rating kiểu IBD, xếp hạng trong universe 364 mã' +
-    (group ? " · Group: " + escHtml(group.groupName) + " (" + group.members +
-      " mã, RS trung vị " + fmtNum(group.median) + ")" : "") +
-    " · Giá High/Low nghìn đồng (điều chỉnh) · Nguồn Vietcap IQ" +
-    (updatedTxt ? " " + updatedTxt : "") + "</div></section>" +
-    '<section class="fundPanel"><div class="fundTitle">4 quý gần nhất' +
+    " · 4 quý gần nhất" +
     ' <span class="dim">so với cùng kỳ năm trước · tỷ đồng</span></div>' +
     "<table><tr><th>Quý</th><th>EPS (đ)</th><th>YoY</th><th>" + salesLabel +
     "</th><th>YoY</th><th>Income</th><th>YoY</th><th>Pre-tax margin</th></tr>" +
