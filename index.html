@@ -1513,8 +1513,10 @@ function draw() {
 // Index chart + volume (VNINDEX / VNMIDCAP; VNDirect code for the
 // latter verified 2026-12-09 is "VNMID") and three breadth panes:
 // Market Core Short Term (EMA20), Mid Term (EMA50), Long Term
-// (EMA100). Counts: 3-char tickers with MA(C*V,10) > 10,000,000
-// (avg traded value > 10 ty VND), Close above/below each EMA.
+// (EMA100). VNINDEX side counts: 3-char tickers with
+// MA(C*V,10) > 10,000,000 (avg traded value > 10 ty VND), Close
+// above/below each EMA. VNMIDCAP side: only the 70 constituents,
+// no liquidity gate (see VNMIDCAP_CODES below).
 // History: data/rs/market-core.json (daily workflow commits data/rs;
 // identical copy at data/market-core.json). Latest point refreshes
 // every 5 minutes from the snapshot market_core key or the in-browser
@@ -1537,7 +1539,8 @@ let pendingCorePoint = null;
 
 // VNMIDCAP constituents (HOSE, ky thang 10/2026, effective
 // 16/11/2026): Market Core on the VNMIDCAP side counts ONLY
-// these 70 codes, same EMA/liquidity rules (Van, 2026-12-18).
+// these 70 codes, with NO liquidity gate (Van, 2026-12-18:
+// "dem du 70 ma"); >=100 bars still required.
 const VNMIDCAP_CODES = new Set([
 "ANV", "BAF", "BMP", "BSI", "BVH", "BWE", "CII", "CMG", "CTD",
   "CTR", "CTS", "DBC", "DCM", "DGW", "DIG", "DPM", "DSE", "DXG",
@@ -1619,12 +1622,17 @@ function buildMarketCoreJS(histories, targetDate) {
     if (i < 99) continue;
     let turnover = 0;
     for (let j = i - 9; j <= i; j++) turnover += s.closes[j] * s.volumes[j];
-    if (turnover / 10 <= 10000000) continue;
+    const liquid = turnover / 10 > 10000000;
+    const isMidcap = VNMIDCAP_CODES.has(code);
+    if (!liquid && !isMidcap) continue;
     for (const len of [20, 50, 100]) {
       const ema = emaLast(s.closes.slice(0, i + 1), len);
-      if (s.closes[i] > ema) point["ema" + len][0]++;
-      else if (s.closes[i] < ema) point["ema" + len][1]++;
-      if (VNMIDCAP_CODES.has(code)) {
+      if (liquid) {
+        if (s.closes[i] > ema) point["ema" + len][0]++;
+        else if (s.closes[i] < ema) point["ema" + len][1]++;
+      }
+      // Midcap: all 70 constituents, no liquidity gate.
+      if (isMidcap) {
         if (s.closes[i] > ema) point.midcap["ema" + len][0]++;
         else if (s.closes[i] < ema) point.midcap["ema" + len][1]++;
       }

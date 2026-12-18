@@ -7,10 +7,12 @@ strictly above 10 billion VND: MA(C*V,10) > 10,000,000 in VNDirect
 units (C in thousand VND, V in shares). For EMA20/50/100 counted
 above when Close > EMA, under when Close < EMA; equal in neither.
 
-VNMIDCAP side (Van, 2026-12-18): the same Market Core rules, but
-counted ONLY on the 70 VNMIDCAP constituents below (HOSE size-index
-constituents, ky thang 10/2026, published 02/11/2026, effective
-16/11/2026). The current basket is applied to the whole history
+VNMIDCAP side (Van, 2026-12-18): counted ONLY on the 70 VNMIDCAP
+constituents below (HOSE size-index constituents, ky thang 10/2026,
+published 02/11/2026, effective 16/11/2026), with NO liquidity gate
+(Van chose "dem du 70 ma"): every constituent with >=100 bars counts
+above/below EMA20/50/100, so the latest-session total is 70 unless a
+close exactly equals its EMA. The current basket is applied to the whole history
 (the basket changes over time, like the sector baskets), so old
 sessions are an approximation with today's constituents. Buy A & B
 stays whole-market.
@@ -162,19 +164,23 @@ def compute_market_core(histories, start_date=None):
 
             if start_date and day < start_date:
                 continue
-            if i >= 99 and turnover10 / 10.0 > CORE_LIQ_MIN:
-                for length in CORE_EMAS:
-                    slot = counts[length].setdefault(day, [0, 0])
-                    if close > emas[length]:
-                        slot[0] += 1
-                    elif close < emas[length]:
-                        slot[1] += 1
-                    if code in _VNMIDCAP_SET:
+            if i >= 99:
+                # Midcap: all 70 constituents, no liquidity gate.
+                if code in _VNMIDCAP_SET:
+                    for length in CORE_EMAS:
                         mslot = counts_mid[length].setdefault(day, [0, 0])
                         if close > emas[length]:
                             mslot[0] += 1
                         elif close < emas[length]:
                             mslot[1] += 1
+                # Whole market: liquidity gate applies.
+                if turnover10 / 10.0 > CORE_LIQ_MIN:
+                    for length in CORE_EMAS:
+                        slot = counts[length].setdefault(day, [0, 0])
+                        if close > emas[length]:
+                            slot[0] += 1
+                        elif close < emas[length]:
+                            slot[1] += 1
             if (i >= 100 and (buy_a or buy_b)
                     and turnover20 / 20.0 >= BUYAB_LIQ_MIN):
                 slot = buyab.setdefault(day, [0, 0, 0])
@@ -184,6 +190,8 @@ def compute_market_core(histories, start_date=None):
                 if buy_b:
                     slot[2] += 1
     dates = sorted({d for length in CORE_EMAS for d in counts[length]}
+                   | {d for length in CORE_EMAS
+                      for d in counts_mid[length]}
                    | set(buyab))
     out = {"dates": dates}
     for length in CORE_EMAS:
