@@ -127,6 +127,49 @@
   #heatmap .empty { grid-column: 1 / -1; grid-row: 1 / -1;
     display: flex; align-items: center; justify-content: center;
     color: #999; font-size: 14px; text-align: center; padding: 16px; }
+
+  /* Fundamental panels (IBD-style box + 4-quarter Sales/Income) under
+     the chart, inside the stock column. */
+  #stockCol { flex: 1 1 auto; min-width: 0; display: flex;
+    flex-direction: column; }
+  #fundWrap { display: grid; gap: 6px; padding: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    background: #050505; border-top: 1px solid #333; }
+  .fundPanel { border: 1px solid #444; border-radius: 6px;
+    background: #0a0a0a; padding: 6px 8px; min-width: 0; }
+  .fundTitle { font-size: 13px; font-weight: 700; color: #fff;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    margin-bottom: 4px; }
+  .fundTitle .dim { color: #999; font-weight: 400; font-size: 11.5px; }
+  .fundNote { font-size: 10.5px; color: #888; margin-top: 4px;
+    line-height: 1.35; }
+  .fundEmpty { font-size: 13px; color: #999; padding: 14px 6px;
+    text-align: center; }
+  .ibdGrid { display: grid; grid-template-columns: 47% 53%; gap: 8px; }
+  .fundPanel table { width: 100%; border-collapse: collapse;
+    font-size: 12px; font-variant-numeric: tabular-nums; }
+  .fundPanel th { color: #999; font-weight: 400; text-align: right;
+    padding: 1px 3px; border-bottom: 1px solid #333; white-space: nowrap; }
+  .fundPanel td { text-align: right; padding: 1.5px 3px;
+    white-space: nowrap; }
+  .fundPanel th:first-child, .fundPanel td:first-child { text-align: left; }
+  .fundPanel .pos { color: #00e600; }
+  .fundPanel .neg { color: #ff4040; }
+  .fundPanel .na { color: #777; }
+  .ratingList { display: grid; grid-template-columns: 1fr 1fr;
+    column-gap: 10px; align-content: start; }
+  .ratingItem { display: flex; justify-content: space-between; gap: 6px;
+    font-size: 12px; padding: 2.5px 0; border-bottom: 1px dotted #2a2a2a;
+    white-space: nowrap; }
+  .ratingItem .k { color: #bbb; overflow: hidden; text-overflow: ellipsis; }
+  .ratingItem .v { font-weight: 700; color: #fff;
+    font-variant-numeric: tabular-nums; }
+  .ratingItem .v.good { color: #00e600; }
+  .ratingItem .v.bad { color: #ff4040; }
+  @media (max-width: 900px) {
+    #stockCol { flex: none; width: 100%; }
+    #fundWrap { grid-template-columns: 1fr; }
+  }
   @media (max-width: 900px) {
     #layout { flex-direction: column; }
     #choMua { flex: none; width: 100%; }
@@ -169,7 +212,10 @@
   <div id="status"></div>
 </header>
 <div id="layout">
-  <div id="chartWrap"><canvas id="chart"></canvas></div>
+  <div id="stockCol">
+    <div id="chartWrap"><canvas id="chart"></canvas></div>
+    <div id="fundWrap"><div class="fundPanel"><div class="fundEmpty">đang tải dữ liệu cơ bản...</div></div></div>
+  </div>
   <aside id="choMua">
     <section class="boardWrap" aria-label="Chờ mua 1">
       <div class="boardTitle">Chờ mua 1</div>
@@ -244,6 +290,10 @@ let rsUniverseCache = null;    // 364 tickers from data/universe.txt
 let rsFallbackRunning = false; // guards overlapping in-browser RS runs
 let lastRsFallbackStartedAt = 0;
 let rsFallbackCache = null;    // {date, computedAt, values: Map sym->{short,long}}
+let fundamentalsData = null;   // data/fundamentals.json (364-ticker universe)
+let fundamentalsLoading = false;
+let snapshotRS = null;         // rs map from latest rs-latest.json snapshot
+let lastFundHeight = 0;
 
 // Cho mua boards (middle column): grey cards, magenta when chg >= 6%,
 // click a card to load that ticker. No MarketUp gate (Van 2026-12-09):
@@ -516,6 +566,7 @@ async function fetchBoardSnapshot() {
     const d = await r.json();
     if (!d || typeof d !== "object") throw new Error("bad snapshot");
     boardSnapshotStamp = (d.date || "") + "|" + (d.updated_at || "");
+    if (d.rs && typeof d.rs === "object") snapshotRS = d.rs;
     latestSnapshotDate = typeof d.date === "string" ? d.date : null;
     // A fresher in-browser fallback (RS + 3 boards) wins over a stale
     // snapshot: polling the old JSON must not repaint yesterday's boards.
@@ -534,6 +585,7 @@ async function fetchBoardSnapshot() {
       }
       renderBoardDataTime(d);
     }
+    renderFundamentals();
     if (d.market_core) applyMarketCorePoint(d.market_core);
     if (d.sectors) applySectorPoint(d.sectors);
     return d;
@@ -595,6 +647,7 @@ function applyRsFallbackCache() {
     }
     renderChoMua();
   }
+  renderFundamentals();
   const timeTxt = new Date(rsFallbackCache.computedAt)
     .toLocaleTimeString("vi-VN", { hour12: false });
   const boardEl = document.getElementById("boardDataTime");
@@ -914,6 +967,311 @@ async function runRsFallback(targetDate) {
   }
 }
 
+// Fundamental panels under the chart (IBD-style): annual EPS/price
+// table + EPS/Group/SMR/Acc-Dis/Composite/Timeliness ratings, and a
+// final panel with the latest 4 quarters of Sales/Income vs the same
+// quarter a year earlier. Raw fundamentals and the EPS/SMR percentile
+// ratings come precomputed from data/fundamentals.json (Vietcap IQ,
+// 364-ticker universe, rebuilt by src/build_fundamentals.py); Group RS,
+// Acc/Dis, Composite, Timeliness, P/E and market cap are computed here
+// from the live RS snapshot and the chart bars, so they move with the
+// 5-minute refresh. IBD's exact formulas are proprietary: these are
+// IBD-style adaptations, labelled as such in the panel note.
+async function loadFundamentals() {
+  if (fundamentalsData || fundamentalsLoading) return;
+  fundamentalsLoading = true;
+  try {
+    const r = await fetch("data/fundamentals.json", { cache: "no-cache" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (!d || !d.tickers) throw new Error("bad fundamentals file");
+    fundamentalsData = d;
+  } catch (e) {
+    fundamentalsData = { tickers: {}, error: e.message };
+  } finally {
+    fundamentalsLoading = false;
+    renderFundamentals();
+  }
+}
+function escHtml(t) {
+  return String(t == null ? "" : t).replace(/[&<>"']/g,
+    c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
+            "'": "&#39;" }[c]));
+}
+function fmtNum(v, digits) {
+  if (v == null || !isFinite(v)) return "—";
+  return v.toLocaleString("vi-VN", { minimumFractionDigits: digits || 0,
+    maximumFractionDigits: digits || 0 });
+}
+function fmtSignedPct(v) {
+  if (v == null || !isFinite(v)) return '<span class="na">N/A</span>';
+  const cls = v > 0 ? "pos" : (v < 0 ? "neg" : "");
+  return '<span class="' + cls + '">' + (v > 0 ? "+" : "") +
+    fmtNum(v, Math.abs(v) >= 100 ? 0 : 1) + "%</span>";
+}
+function yoyPct(cur, prev) {
+  if (cur == null || prev == null || prev === 0) return null;
+  if ((cur < 0) !== (prev < 0)) return null;  // sign flip: % misleads
+  return (cur - prev) / Math.abs(prev) * 100;
+}
+function letterFromScore(score) {
+  if (score == null || !isFinite(score)) return null;
+  const bands = [[90, "A+"], [80, "A"], [70, "B+"], [60, "B"], [50, "C+"],
+    [40, "C"], [30, "D+"], [20, "D"], [10, "E+"]];
+  for (const [t, letter] of bands) if (score >= t) return letter;
+  return "E";
+}
+function ratingClass(score) {
+  if (score == null) return "";
+  return score >= 70 ? " good" : (score <= 30 ? " bad" : "");
+}
+function currentRSLong() {
+  if (bars.length && rsByDate) {
+    const e = rsByDate.get(bars[bars.length - 1].date);
+    if (e && e.long != null) return e.long;
+  }
+  if (snapshotRS && Array.isArray(snapshotRS[symbol])) {
+    return snapshotRS[symbol][1];
+  }
+  return null;
+}
+function rsLongMap() {
+  // sym -> RS Long, preferring a fresh in-browser fallback over the
+  // snapshot when it is newer (same rule as the boards).
+  const out = new Map();
+  if (snapshotRS) {
+    for (const [sym, pair] of Object.entries(snapshotRS)) {
+      if (Array.isArray(pair) && pair[1] != null) out.set(sym, pair[1]);
+    }
+  }
+  if (rsFallbackCache && Date.now() - rsFallbackCache.computedAt < REFRESH_MS &&
+      (!latestSnapshotDate || rsFallbackCache.date >= latestSnapshotDate)) {
+    for (const [sym, e] of rsFallbackCache.values) {
+      if (e && e.long != null) out.set(sym, e.long);
+    }
+  }
+  return out;
+}
+function groupRSScore(entry) {
+  // Median RS Long of the ticker's industry group (ICB level 3, or
+  // level 2 when the level-3 group has <5 members in the universe),
+  // percentile-ranked against the other groups. Returns
+  // {score 1-99, letter, groupName, median, members} or null.
+  if (!fundamentalsData || !entry) return null;
+  const tickers = fundamentalsData.tickers;
+  const rsMap = rsLongMap();
+  if (!rsMap.size) return null;
+  const countIn = key => Object.values(tickers)
+    .filter(t => t[key] === entry[key]).length;
+  const key = countIn("group") >= 5 ? "group" : "group2";
+  const byGroup = new Map();
+  for (const [sym, t] of Object.entries(tickers)) {
+    const rs = rsMap.get(sym);
+    if (rs == null || !t[key]) continue;
+    if (!byGroup.has(t[key])) byGroup.set(t[key], []);
+    byGroup.get(t[key]).push(rs);
+  }
+  const medians = [];
+  let own = null;
+  for (const [name, values] of byGroup) {
+    if (values.length < 3) continue;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 ? sorted[mid]
+      : (sorted[mid - 1] + sorted[mid]) / 2;
+    medians.push(median);
+    if (name === entry[key]) own = { median, members: values.length };
+  }
+  if (!own || medians.length < 2) return null;
+  const below = medians.filter(m => m < own.median).length;
+  const equal = medians.filter(m => m === own.median).length;
+  const score = 1 + 98 * (below + (equal - 1) / 2) / (medians.length - 1);
+  return { score, letter: letterFromScore(score), groupName: entry[key],
+    median: own.median, members: own.members };
+}
+function accDisScore() {
+  // ~13 weeks (65 sessions) of price/volume: Chaikin money flow,
+  // up/down volume and 65-session price change mapped to 1-99.
+  if (bars.length < 30) return null;
+  const win = bars.slice(-65);
+  let mfv = 0, vol = 0, upVol = 0, downVol = 0;
+  for (let i = 0; i < win.length; i++) {
+    const b = win[i];
+    const range = b.h - b.l;
+    if (range > 0 && b.v > 0) {
+      mfv += ((b.c - b.l) - (b.h - b.c)) / range * b.v;
+      vol += b.v;
+    }
+    const prevC = i > 0 ? win[i - 1].c
+      : (bars.length > win.length ? bars[bars.length - win.length - 1].c : b.c);
+    if (b.c > prevC) upVol += b.v;
+    else if (b.c < prevC) downVol += b.v;
+  }
+  const cmf = vol > 0 ? mfv / vol : 0;
+  const ud = upVol > 0 && downVol > 0
+    ? Math.max(-2, Math.min(2, Math.log2(upVol / downVol))) : 0;
+  const chg = win[0].c > 0 ? (win[win.length - 1].c / win[0].c - 1) * 100 : 0;
+  const score = 50 + cmf * 110 + ud * 9 +
+    Math.max(-30, Math.min(30, chg)) * 0.35;
+  return Math.max(1, Math.min(99, score));
+}
+function weightedScore(parts) {
+  // parts: [[score, weight], ...]; null scores are re-normalized out.
+  let total = 0, weight = 0;
+  for (const [score, w] of parts) {
+    if (score != null && isFinite(score)) { total += score * w; weight += w; }
+  }
+  return weight > 0 ? total / weight : null;
+}
+function renderFundamentals() {
+  const wrap = document.getElementById("fundWrap");
+  if (!wrap) return;
+  const finish = () => {
+    if (wrap.offsetHeight !== lastFundHeight) {
+      lastFundHeight = wrap.offsetHeight;
+      if (activeSheet === "stock") resize();
+    }
+  };
+  if (!fundamentalsData) {
+    wrap.innerHTML = '<div class="fundPanel"><div class="fundEmpty">' +
+      "đang tải dữ liệu cơ bản...</div></div>";
+    loadFundamentals();
+    finish();
+    return;
+  }
+  if (fundamentalsData.error) {
+    wrap.innerHTML = '<div class="fundPanel"><div class="fundEmpty">' +
+      "chưa tải được dữ liệu cơ bản (" + escHtml(fundamentalsData.error) +
+      ")</div></div>";
+    finish();
+    return;
+  }
+  const entry = fundamentalsData.tickers[symbol];
+  if (!entry) {
+    wrap.innerHTML = '<div class="fundPanel"><div class="fundEmpty">' + symbol +
+      " không nằm trong universe 364 mã — chưa có dữ liệu cơ bản/xếp hạng" +
+      "</div></div>";
+    finish();
+    return;
+  }
+  const close = bars.length ? bars[bars.length - 1].c : null;  // nghìn đồng
+  const rsLong = currentRSLong();
+  const group = groupRSScore(entry);
+  const accDis = accDisScore();
+  let prox52 = null;
+  if (close != null && bars.length) {
+    const hh = Math.max(...bars.slice(-252).map(b => b.h));
+    if (hh > 0) prox52 = Math.min(100, close / hh * 100);
+  }
+  const composite = entry.eps_rating != null && rsLong != null
+    ? weightedScore([[entry.eps_rating, 30], [rsLong, 30],
+        [group ? group.score : null, 10], [entry.smr_score, 10],
+        [accDis, 10], [prox52, 10]])
+    : null;
+  const timeliness = entry.eps_rating != null && rsLong != null
+    ? weightedScore([[entry.eps_rating, 35], [rsLong, 35],
+        [entry.smr_score, 15], [accDis, 15]])
+    : null;
+  const pe = close != null && entry.eps_ttm > 0
+    ? close * 1000 / entry.eps_ttm : null;
+  const peRel = pe != null && fundamentalsData.median_pe
+    ? pe / fundamentalsData.median_pe : null;
+  const mktCapBn = close != null && entry.shares
+    ? close * 1000 * entry.shares / 1e9 : null;  // tỷ đồng
+  const mktCapTxt = mktCapBn == null ? "—"
+    : mktCapBn >= 1000 ? fmtNum(mktCapBn / 1000, 1) + " nghìn tỷ"
+    : fmtNum(mktCapBn, 0) + " tỷ";
+  const sharesTxt = entry.shares
+    ? fmtNum(entry.shares / 1e6, entry.shares >= 1e9 ? 0 : 1) + " tr" : "—";
+  const item = (k, v, cls) => '<div class="ratingItem"><span class="k">' + k +
+    '</span><span class="v' + (cls || "") + '">' + v + "</span></div>";
+  const ratings = [
+    item("EPS Rating", entry.eps_rating != null ? entry.eps_rating : "—",
+      ratingClass(entry.eps_rating)),
+    item("Group RS Rating", group ? group.letter : "—",
+      group ? ratingClass(group.score) : ""),
+    item("SMR Rating", entry.smr_rating || "—", ratingClass(entry.smr_score)),
+    item("Acc/Dis Rating", accDis != null ? letterFromScore(accDis) : "—",
+      ratingClass(accDis)),
+    item("Composite Rating",
+      composite != null ? Math.max(1, Math.min(99, Math.round(composite))) : "—",
+      ratingClass(composite)),
+    item("Timeliness Rating",
+      timeliness != null ? letterFromScore(timeliness) : "—",
+      ratingClass(timeliness)),
+    item("Growth Rate", entry.growth_rate != null
+      ? fmtNum(entry.growth_rate, Math.abs(entry.growth_rate) >= 100 ? 0 : 1) + "%"
+      : "—", entry.growth_rate > 0 ? " good" : (entry.growth_rate < 0 ? " bad" : "")),
+    item("P/E", pe != null ? fmtNum(pe, 1) +
+      (peRel != null ? " (" + fmtNum(peRel, 1) + "× median)" : "") : "—"),
+    item("Mkt Cap", mktCapTxt),
+    item("Shares", sharesTxt),
+    item("Funds (Tổ chức)", entry.funds_pct != null
+      ? fmtNum(entry.funds_pct, 1) + "%" : "—"),
+    item("RS Long", rsLong != null ? rsLong : "—", ratingClass(rsLong)),
+  ].join("");
+
+  // Annual table: Year | EPS | YoY | Price High | Price Low (nghìn đồng,
+  // adjusted series from the chart bars).
+  const hlByYear = new Map();
+  for (const b of bars) {
+    const year = Number(b.date.slice(0, 4));
+    const cur = hlByYear.get(year);
+    if (!cur) hlByYear.set(year, { h: b.h, l: b.l });
+    else { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); }
+  }
+  const annualRows = entry.annual.map((a, i) => {
+    const prev = i > 0 ? entry.annual[i - 1] : null;
+    const hl = hlByYear.get(a[0]);
+    return "<tr><td>" + a[0] + "</td><td>" + fmtNum(a[1]) + "</td><td>" +
+      fmtSignedPct(prev ? yoyPct(a[1], prev[1]) : null) + "</td><td>" +
+      (hl ? fmtNum(hl.h, 1) : "—") + "</td><td>" +
+      (hl ? fmtNum(hl.l, 1) : "—") + "</td></tr>";
+  }).join("");
+
+  // Latest 4 quarters vs same quarter a year earlier.
+  const qMap = new Map(entry.quarters.map(q => [q[0] + "Q" + q[1], q]));
+  const qRows = entry.quarters.slice(-4).reverse().map(q => {
+    const prev = qMap.get((q[0] - 1) + "Q" + q[1]);
+    const margin = q[3] > 0 ? q[5] / q[3] * 100 : null;
+    return "<tr><td>Q" + q[1] + "/" + q[0] + "</td><td>" + fmtNum(q[2]) +
+      "</td><td>" + fmtSignedPct(prev ? yoyPct(q[2], prev[2]) : null) +
+      "</td><td>" + fmtNum(q[3]) + "</td><td>" +
+      fmtSignedPct(prev ? yoyPct(q[3], prev[3]) : null) + "</td><td>" +
+      fmtNum(q[4]) + "</td><td>" +
+      fmtSignedPct(prev ? yoyPct(q[4], prev[4]) : null) + "</td><td>" +
+      (margin != null ? fmtNum(margin, 1) + "%" : "—") + "</td></tr>";
+  }).join("");
+  const salesLabel = entry.com_type === "NH" ? "Thu nhập HĐ"
+    : entry.com_type === "BH" ? "Doanh thu BH" : "Sales";
+  const staleTxt = entry.stale
+    ? ' · <span class="neg">BCTC cũ (' + escHtml(entry.latest_period || "?") +
+      "), không xếp hạng</span>" : "";
+  const updatedTxt = fundamentalsData.updated_at
+    ? fundamentalsData.updated_at.slice(0, 10) : "";
+  wrap.innerHTML =
+    '<section class="fundPanel"><div class="fundTitle">' + symbol +
+    ' <span class="dim">' + escHtml(entry.group) + " · BCTC " +
+    escHtml(entry.latest_period || "—") + staleTxt + "</span></div>" +
+    '<div class="ibdGrid"><table><tr><th>Year</th><th>EPS (đ)</th><th>YoY</th>' +
+    "<th>High</th><th>Low</th></tr>" + annualRows + "</table>" +
+    '<div class="ratingList">' + ratings + "</div></div>" +
+    '<div class="fundNote">Rating kiểu IBD, xếp hạng trong universe 364 mã' +
+    (group ? " · Group: " + escHtml(group.groupName) + " (" + group.members +
+      " mã, RS trung vị " + fmtNum(group.median) + ")" : "") +
+    " · Giá High/Low nghìn đồng (điều chỉnh) · Nguồn Vietcap IQ" +
+    (updatedTxt ? " " + updatedTxt : "") + "</div></section>" +
+    '<section class="fundPanel"><div class="fundTitle">4 quý gần nhất' +
+    ' <span class="dim">so với cùng kỳ năm trước · tỷ đồng</span></div>' +
+    "<table><tr><th>Quý</th><th>EPS (đ)</th><th>YoY</th><th>" + salesLabel +
+    "</th><th>YoY</th><th>Income</th><th>YoY</th><th>Pre-tax margin</th></tr>" +
+    (qRows || '<tr><td colspan="8" class="na">chưa có dữ liệu quý</td></tr>') +
+    "</table>" +
+    '<div class="fundNote">Income = LNST công ty mẹ · EPS quý = Income / số ' +
+    "cổ phiếu · N/A khi kỳ gốc âm hoặc đổi dấu lợi nhuận</div></section>";
+  finish();
+}
+
 // RS Short/Long percentiles are cross-sectional ranks, precomputed into
 // data/rs/<SYM>.json: {symbol, last:"YYYY-MM-DD", short:[...], long:[...]}
 // Arrays align to the ticker's own consecutive bars ending at "last".
@@ -997,7 +1355,9 @@ async function load(sym, isRefresh) {
       hover = -1;
       applyRange(rangeBars);
     }
+    renderFundamentals();
     await loadRS(symbol);
+    renderFundamentals();
     statusEl.className = "";
     statusEl.textContent = "";
     resize();
@@ -1117,7 +1477,9 @@ function resize() {
   if (activeSheet === "core") { resizeCore(); return; }
   if (activeSheet === "sector") { resizeSectors(); return; }
   const headerH = document.querySelector("header").offsetHeight;
-  const h = Math.max(420, window.innerHeight - headerH);
+  const fundEl = document.getElementById("fundWrap");
+  const fundH = window.innerWidth > 900 && fundEl ? fundEl.offsetHeight : 0;
+  const h = Math.max(380, window.innerHeight - headerH - fundH);
   const w = document.getElementById("chartWrap").clientWidth;
   const dpr = window.devicePixelRatio || 1;
   canvas.style.height = h + "px";
@@ -2769,6 +3131,7 @@ window.addEventListener("resize", resize);
 const startSymbol = (new URLSearchParams(location.search).get("symbol") || "GVR")
   .toUpperCase();
 resize();
+loadFundamentals();
 loadCoreHistory();
 load(startSymbol);
 </script>
