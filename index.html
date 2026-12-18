@@ -1294,10 +1294,9 @@ function renderFundamentals() {
       '<div class="ratingList">' + ratings + "</div></div>" +
       '<div class="ibdNote">' + escHtml(entry.group) + " · BCTC " +
       escHtml(entry.latest_period || "—") + staleTxt +
-      " · Funds = % tổ chức · Rating kiểu IBD / 364 mã" +
-      (group ? " · Group RS: " + escHtml(group.groupName) + " (" +
-        group.members + " mã)" : "") +
-      " · Vietcap IQ" + (updatedTxt ? " " + updatedTxt : "") + "</div>";
+      " · Funds = % tổ chức · IBD-style / 364 mã · Vietcap" +
+      (updatedTxt ? " " + updatedTxt.slice(5).split("-").reverse().join("/") : "") +
+      "</div>";
   }
   wrap.innerHTML =
     '<section class="fundPanel"><div class="fundTitle">' + symbol +
