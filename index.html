@@ -70,10 +70,14 @@
   #sectorLegend label { display: flex; align-items: center; gap: 6px;
     padding: 2.5px 0; cursor: pointer; }
   #sectorLegend .swatch { flex: 0 0 14px; height: 4px; border-radius: 2px; }
+  #sectorLegendBtns { display: flex; gap: 4px; padding: 2px 0 8px;
+    margin-bottom: 6px; border-bottom: 1px solid #333; }
+  #sectorLegendBtns button { flex: 1 1 0; }
   @media (max-width: 900px) {
     #sectorMain { flex-direction: column; }
     #sectorLegend { flex: none; width: 100%; max-height: none !important;
-      border-left: 0; display: grid;
+      border-left: 0; }
+    #sectorLegendList { display: grid;
       grid-template-columns: repeat(2, 1fr); }
   }
   #chartWrap { position: relative; flex: 1 1 auto; min-width: 0; }
@@ -191,8 +195,6 @@
 <div id="sectorLayout">
   <div id="sectorToolbar">
     <span class="ranges" id="sectorRanges"></span>
-    <button id="sectorAll" type="button">Tất cả</button>
-    <button id="sectorNone" type="button">Bỏ hết</button>
     <span id="sectorStatus"></span>
   </div>
   <div id="sectorMain">
@@ -200,7 +202,13 @@
       <canvas id="sectorChart"></canvas>
       <div id="sectorHoverInfo"></div>
     </div>
-    <aside id="sectorLegend" aria-label="Chọn ngành"></aside>
+    <aside id="sectorLegend" aria-label="Chọn ngành">
+      <div id="sectorLegendBtns">
+        <button id="sectorAll" type="button">Tất cả</button>
+        <button id="sectorNone" type="button">Bỏ hết</button>
+      </div>
+      <div id="sectorLegendList"></div>
+    </aside>
   </div>
 </div>
 
@@ -2247,8 +2255,11 @@ coreCanvas.addEventListener("wheel", e => {
 // ---- Sector sheet ("Ngành"): all sectors on ONE chart, no VNINDEX ----
 // Equal-weight sector indexes from data/rs/sectors-index.json (daily
 // workflow commits data/rs; identical copy at data/sectors-index.json;
-// see src/build_sectors.py for baskets/rules). Lines are rebased to
-// 0% at the first visible session. The latest session refreshes every
+// see src/build_sectors.py for baskets/rules). Each line plots
+// ROC50 = 100 * (index[t] / index[t-50] - 1), continuous from the
+// start of history (first 50 sessions null); range/pan/zoom only
+// change the view, values never rebase (Van, 2026-12-18). The
+// latest session refreshes every
 // 5 minutes from the snapshot "sectors" key or the in-browser
 // whole-market fallback scan (one-day sector returns applied to the
 // history's previous session).
@@ -2325,7 +2336,7 @@ function sectorColor(name) {
     SECTOR_COLORS.length];
 }
 function buildSectorLegend() {
-  const box = document.getElementById("sectorLegend");
+  const box = document.getElementById("sectorLegendList");
   box.innerHTML = "";
   sectorNames().forEach(name => {
     const label = document.createElement("label");
@@ -2434,17 +2445,18 @@ function drawSectors() {
   const plotW = W - left - right;
   const x = i => left + (i - sectorViewStart + 0.5) /
     sectorViewCount * plotW;
-  // Rebased % per enabled sector, base = first visible value.
+  // ROC50 % per enabled sector: 100 * (index[t]/index[t-50] - 1).
+  // Null for the first 50 sessions (never a fake 0); view changes
+  // do not rebase the values.
   const lines = [];
   let lo = 0, hi = 0;
   for (const name of sectorNames()) {
     if (!sectorOn.has(name)) continue;
     const values = sectorData.sectors[name];
-    let base = null;
-    for (let i = i0; i <= i1 && base === null; i++) base = values[i];
-    if (!base) continue;
-    const pct = i => values[i] === null || values[i] === undefined
-      ? null : 100 * (values[i] / base - 1);
+    const pct = i => (i < 50 || values[i] === null ||
+        values[i] === undefined || values[i - 50] === null ||
+        values[i - 50] === undefined || !(values[i - 50] > 0))
+      ? null : 100 * (values[i] / values[i - 50] - 1);
     for (let i = i0; i <= i1; i++) {
       const v = pct(i);
       if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
@@ -2456,7 +2468,7 @@ function drawSectors() {
     status.textContent = dates[i0].slice(8, 10) + "/" +
       dates[i0].slice(5, 7) + "/" + dates[i0].slice(0, 4) + " → " +
       dates[i1].slice(8, 10) + "/" + dates[i1].slice(5, 7) + "/" +
-      dates[i1].slice(0, 4) + " · " + lines.length + " ngành · 0% = đầu kỳ";
+      dates[i1].slice(0, 4) + " · " + lines.length + " ngành · ROC 50 phiên";
   }
   if (!lines.length) {
     c.fillStyle = COLORS.dim; c.font = "14px Arial";
@@ -2481,6 +2493,12 @@ function drawSectors() {
     c.fillText((v > 0 ? "+" : "") +
       (Math.abs(v) < 10 && step < 1 ? v.toFixed(1) : Math.round(v)) + "%",
       left + 3, y(v) - 7);
+  }
+  // Clear 0% line
+  if (lo < 0 && hi > 0) {
+    c.strokeStyle = "#999"; c.lineWidth = 1.5;
+    c.beginPath(); c.moveTo(left, y(0));
+    c.lineTo(left + plotW, y(0)); c.stroke();
   }
   // Date axis
   c.fillStyle = COLORS.dim; c.textAlign = "center";
@@ -2536,7 +2554,7 @@ function drawSectors() {
       .sort((a, b) => b.v - a.v);
     const d = dates[sectorHover];
     info.innerHTML = "<b>" + d.slice(8, 10) + "/" + d.slice(5, 7) +
-      "/" + d.slice(0, 4) + "</b><br>" + rows.map(r =>
+      "/" + d.slice(0, 4) + " · ROC 50</b><br>" + rows.map(r =>
         '<span style="color:' + r.color + '">■</span> ' +
         (SECTOR_SHORT[r.name] || r.name) + " " +
         (r.v >= 0 ? "+" : "") + r.v.toFixed(1) + "%").join("<br>");
