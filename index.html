@@ -342,6 +342,58 @@
     .boardHSplit { display:none; }
     #ibdBox .ibdGrid { grid-template-columns:150px 1fr; }
   }
+
+  /* 2026-12-21 v3: stock tab fits viewport exactly on desktop;
+     left panel content stretches full height; boards scroll internally. */
+  @media (min-width: 901px) {
+    body:not(.coreSheet):not(.sectorSheet) { height: 100dvh; overflow: hidden;
+      display: flex; flex-direction: column; }
+    body:not(.coreSheet):not(.sectorSheet) header { flex: 0 0 auto; }
+    body:not(.coreSheet):not(.sectorSheet) #layout { flex: 1 1 auto;
+      min-height: 0; height: auto !important; overflow: hidden; }
+    #fundCol, #boardsCol, #stockCol { min-height: 0; height: 100%; }
+    #chartWrap { flex: 1 1 auto; min-height: 0; height: 100%; }
+    .panelHead, .boardTitle, .boardHSplit, .hsplit { flex: 0 0 auto; }
+    #boardsCol .boardWrap { min-height: 0; overflow: hidden; }
+    #boardsCol .choGrid { flex: 1 1 auto; min-height: 0; overflow-y: auto;
+      align-content: stretch; grid-auto-rows: 1fr; }
+    #boardsCol .choGrid .cell { min-height: 38px; height: 100%; }
+    #heatmap { flex: 1 1 auto; min-height: 0; }
+    /* Left panel: ibdBox + quarterly share full height, content stretches */
+    #ibdBox { flex: 2.7 1 0; min-height: 0; overflow-y: auto;
+      display: flex; flex-direction: column; font-size: 12px;
+      line-height: 1.32; padding: 7px 10px; }
+    #ibdBox .ibdGrid { flex: 1.15 0 auto; min-height: 0; }
+    #ibdBox .ibdGrid table { height: 100%; }
+    #ibdBox .ibdGrid td { padding: 2.5px 2px; }
+    #ibdBox .ratingList { display: flex; flex-direction: column;
+      justify-content: space-evenly; height: 100%; }
+    #ibdBox .ratingItem { font-size: 12px; padding: 1.5px 0; }
+    #ibdBox table { font-size: 12px; }
+    .fundBlockTitle { flex: 0 0 auto; font-size: 12.5px;
+      margin-top: 8px; padding-top: 5px; }
+    .fundStats { flex: 1 0 auto; min-height: 0;
+      align-content: space-evenly; }
+    .fundStats .ratingItem { font-size: 12px; padding: 1.5px 0; }
+    .topGroupList { flex: 0.9 0 auto; min-height: 0; display: flex;
+      flex-direction: column; justify-content: space-evenly; }
+    .topGroupRow { font-size: 12px; padding: 2px 0; }
+    #ibdBox .ibdNote { flex: 0 0 auto; font-size: 10px; margin-top: 6px; }
+    #fundWrap { flex: 0.85 1 0; min-height: 0; overflow: hidden;
+      padding: 6px 8px; }
+    #fundWrap .fundPanel { height: 100%; display: flex;
+      flex-direction: column; }
+    #fundWrap .fundPanel table { flex: 1 1 auto; height: 100%;
+      font-size: 12.5px; }
+    #fundWrap .fundPanel td { padding: 3px; vertical-align: middle; }
+    #fundWrap .fundTitle { flex: 0 0 auto; font-size: 13.5px; }
+    #fundWrap .fundNote { flex: 0 0 auto; }
+  }
+  @media (max-width: 900px) {
+    #ibdBox { display: block; flex: none; }
+    #fundWrap { flex: none; }
+    #boardsCol .choGrid { grid-auto-rows: auto; }
+  }
 </style>
 </head>
 <body>
@@ -1469,7 +1521,7 @@ function renderFundamentals() {
   const topGroup = Object.entries(fundamentalsData.tickers)
     .filter(([sym, t]) => t[groupKey] === entry[groupKey] && rsMap.has(sym))
     .map(([sym]) => [sym, rsMap.get(sym)])
-    .sort((a, b) => b[1] - a[1]).slice(0, 5);
+    .sort((a, b) => b[1] - a[1]).slice(0, 8);
   const topGroupHtml = topGroup.length
     ? topGroup.map(([sym, rs]) =>
         '<button type="button" class="topGroupRow" data-sym="' + sym +
@@ -1504,7 +1556,8 @@ function renderFundamentals() {
       '<div class="fundBlockTitle">Ownership / Trading / Profitability</div>' +
       '<div class="fundStats">' + stats + "</div>" +
       '<div class="fundBlockTitle">Top RS in Group · ' +
-      escHtml(entry[groupKey] || "") + "</div>" + topGroupHtml +
+      escHtml(entry[groupKey] || "") + "</div>" +
+      '<div class="topGroupList">' + topGroupHtml + "</div>" +
       '<div class="ibdNote">' + escHtml(entry.group) + " · BCTC " +
       escHtml(entry.latest_period || "—") + staleTxt +
       " · Funds = % tổ chức · *BV ước từ ROE · IBD-style / 364 mã · Vietcap" +
@@ -1732,9 +1785,9 @@ function resize() {
   if (activeSheet === "sector") { resizeSectors(); return; }
   const headerH = document.querySelector("header").offsetHeight;
   const layoutEl = document.getElementById("layout");
-  if (layoutEl) layoutEl.style.height =
-    Math.max(380, window.innerHeight - headerH) + "px";
-  const h = Math.max(380, window.innerHeight - headerH);
+  const h = window.innerWidth > 900 && layoutEl && layoutEl.clientHeight
+    ? layoutEl.clientHeight
+    : Math.max(380, window.innerHeight - headerH);
   const w = document.getElementById("chartWrap").clientWidth;
   const dpr = window.devicePixelRatio || 1;
   canvas.style.height = h + "px";
@@ -3386,9 +3439,9 @@ window.addEventListener("resize", resize);
 
 // ---- 2026-12-21 three-column layout: left fundamentals, center chart,
 // right boards-as-tabs; draggable splitters, collapse/expand, persisted.
-const LAYOUT_KEY = "momentumlab-layout-v2";
+const LAYOUT_KEY = "momentumlab-layout-v3";
 const LAYOUT_DEFAULTS = { fundW: 380, boardsW: 380, fundCollapsed: false,
-  boardsCollapsed: false, fundTopH: null, boardFrac: [0.42, 0.29, 0.29] };
+  boardsCollapsed: false, fundTopH: null, boardFrac: [0.38, 0.22, 0.40] };
 let layoutState = Object.assign({}, LAYOUT_DEFAULTS);
 try {
   const savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY));
@@ -3429,8 +3482,10 @@ function applyLayoutState() {
   });
   const ibd = document.getElementById("ibdBox");
   if (layoutState.fundTopH) {
-    ibd.style.flex = "0 0 " + layoutState.fundTopH + "px";
-    ibd.style.height = layoutState.fundTopH + "px";
+    const maxTop = Math.max(160, layoutEl.clientHeight - 190);
+    const topH = Math.min(layoutState.fundTopH, maxTop);
+    ibd.style.flex = "0 0 " + topH + "px";
+    ibd.style.height = topH + "px";
   } else { ibd.style.flex = ""; ibd.style.height = ""; }
   updateBoardTabCounts();
 }
@@ -3534,6 +3589,17 @@ function initLayoutControls() {
   });
 }
 initLayoutControls();
+if (window.ResizeObserver) {
+  let lastLayoutH = 0;
+  new ResizeObserver(() => {
+    const el = document.getElementById("layout");
+    const hh = el ? el.clientHeight : 0;
+    if (hh && Math.abs(hh - lastLayoutH) > 1) {
+      lastLayoutH = hh;
+      if (activeSheet === "stock") resize();
+    }
+  }).observe(document.getElementById("layout"));
+}
 
 const startSymbol = (new URLSearchParams(location.search).get("symbol") || "GVR")
   .toUpperCase();
