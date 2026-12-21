@@ -309,6 +309,11 @@
   #boardsCol .boardTitle { display:flex; justify-content:space-between;
     padding:4px 8px; font-size:13px; }
   #boardsCol .boardTitle .cnt { color:#00e600; }
+  .topToggle { display:inline-flex; border:1px solid #555;
+    border-radius:4px; overflow:hidden; margin-left:6px; }
+  .topToggle button { background:#222; color:#bbb; border:0;
+    padding:1px 7px; font-size:11px; font-weight:700; cursor:pointer; }
+  .topToggle button.active { background:#14532d; color:#fff; }
   .boardHSplit { flex:0 0 7px; cursor:ns-resize; background:#1c1c1c;
     border-top:1px solid #333; border-bottom:1px solid #333; touch-action:none; }
   .boardHSplit:hover,.boardHSplit.dragging { background:#14532d; }
@@ -444,6 +449,34 @@
     #boardsCol .choGrid .cell { height: 100%; min-height: 38px; }
     #boardsCol .choGrid .empty { height: 100%; }
   }
+
+  /* 2026-12-21 v5: left panel horizontal cutoff fix. Grid 1fr tracks
+     default min-width:auto (=min-content), so nowrap tables/labels
+     pushed the value column past the 380px panel edge. All tracks
+     minmax(0,...), children min-width:0, labels ellipsis, values
+     right-aligned inside the panel. */
+  #fundCol, #fundCol * { box-sizing: border-box; }
+  #ibdBox { width: 100%; max-width: 100%; overflow-x: hidden; }
+  #ibdBox .ibdGrid { grid-template-columns: minmax(0, 0.95fr)
+    minmax(0, 1.05fr); }
+  #ibdBox .ibdGrid > *, .annualWrap, .ratingList, .fundStats,
+  .topGroupList { min-width: 0; max-width: 100%; overflow: hidden; }
+  .annualWrap table, .qWrap table { width: 100%; table-layout: fixed; }
+  #ibdBox td, #ibdBox th, #fundWrap td, #fundWrap th {
+    overflow: hidden; text-overflow: ellipsis; }
+  #ibdBox .ratingItem { min-width: 0; width: 100%; }
+  #ibdBox .ratingItem .k { flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ibdBox .ratingItem .v { flex: 0 0 auto; text-align: right;
+    white-space: nowrap; }
+  .fundStats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .topGroupRow { min-width: 0; width: 100%; }
+  .topGroupRow > * { min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .topGroupRow .sym { flex: 1 1 auto; }
+  .fundBlockTitle { white-space: normal; overflow-wrap: anywhere;
+    line-height: 1.25; }
+  #fundWrap { width: 100%; max-width: 100%; overflow-x: hidden; }
 </style>
 
 </head>
@@ -483,8 +516,8 @@
     <div class="panelHead"><span class="panelTitle">Bảng cổ phiếu</span>
       <button id="boardsCollapse" type="button" title="Thu nhỏ / phóng to panel bảng">›</button>
     </div>
-    <section class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu mạnh">
-      <div class="boardTitle"><span>Top 60 cổ phiếu mạnh</span><span class="cnt" id="countTop"></span></div>
+    <section class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu">
+      <div class="boardTitle"><span><span id="topTitle">Top 60 cổ phiếu short term</span><span class="topToggle" role="group" aria-label="Chuyển bảng Top 60"><button type="button" id="topModeShort" title="Rank 6 tuần: 5/10/20/30 phiên">Short term</button><button type="button" id="topModeLong" title="Rank 3/4 năm: 32/63/126/189 phiên">Long term</button></span></span><span class="cnt" id="countTop"></span></div>
       <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
     </section>
     <div class="boardHSplit" id="boardSplit1" title="Kéo để chỉnh chiều cao Top 60 / Chờ mua 1 (nháy đúp: mặc định)"></div>
@@ -547,7 +580,14 @@ let viewCount = 260;  // bar slots across full plot width (incl. right blank)
 let hover = -1;       // hovered bar index, -1 = last bar
 let rangeBars = 260;
 let rsByDate = null;  // Map date -> {short, long} from data/rs/<SYM>.json
-let heatmapData = null;  // [{s,rs,v,shift} x60] from data/rs-latest.json
+let heatmapData = null;  // Top 60 short term [{s,rs,v,shift} x60]
+let heatmapLongData = null;  // Top 60 long term (3/4 year), same shape
+let topMode = (() => { try {
+  return localStorage.getItem("momentumlab-top60-mode") === "long"
+    ? "long" : "short"; } catch (e) { return "short"; } })();
+function currentHeatmap() {
+  return topMode === "long" ? heatmapLongData : heatmapData;
+}
 let choMua1Data = null;  // [{s,chg,h10}] from data/rs-latest.json
 let choMua2Data = null;  // [{s,chg}] from data/rs-latest.json
 let boardSnapshotStamp = null;  // date + updated_at of last snapshot seen
@@ -573,8 +613,10 @@ function renderChoMua() {
     if (!board) return;
     board.innerHTML = "";
     const nCells = Array.isArray(data) ? Math.min(data.length, 60) : 0;
+    const nCols = nCells ? Math.min(6, Math.max(2, nCells)) : 6;
+    board.style.gridTemplateColumns = "repeat(" + nCols + ", 1fr)";
     board.style.gridTemplateRows = nCells
-      ? "repeat(" + Math.ceil(nCells / 6) + ", minmax(38px, 1fr))"
+      ? "repeat(" + Math.ceil(nCells / nCols) + ", minmax(38px, 1fr))"
       : "1fr";
     if (!Array.isArray(data)) {
       const div = document.createElement("div");
@@ -620,13 +662,22 @@ function renderChoMua() {
 function renderHeatmap() {
   const board = document.getElementById("heatmap");
   if (!board) return;
-  if (!Array.isArray(heatmapData) || !heatmapData.length) {
-    board.innerHTML = '<div class="empty">chưa có dữ liệu Top 60</div>';
+  const title = document.getElementById("topTitle");
+  if (title) title.textContent = "Top 60 cổ phiếu " +
+    (topMode === "long" ? "long term" : "short term");
+  const bS = document.getElementById("topModeShort");
+  const bL = document.getElementById("topModeLong");
+  if (bS) bS.classList.toggle("active", topMode === "short");
+  if (bL) bL.classList.toggle("active", topMode === "long");
+  const data = currentHeatmap();
+  if (!Array.isArray(data) || !data.length) {
+    board.innerHTML = '<div class="empty">chưa có dữ liệu Top 60 ' +
+      (topMode === "long" ? "long term" : "short term") + "</div>";
     updateBoardTabCounts();
     return;
   }
   board.innerHTML = "";
-  heatmapData.slice(0, 60).forEach((cell, i) => {
+  data.slice(0, 60).forEach((cell, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "cell" + (cell.s === symbol ? " selected" : "");
@@ -849,10 +900,12 @@ async function fetchBoardSnapshot() {
       Date.now() - rsFallbackCache.computedAt < REFRESH_MS &&
       (!latestSnapshotDate || latestSnapshotDate < rsFallbackCache.date);
     if (!fallbackFresher) {
-      if (Array.isArray(d.heatmap)) {
-        heatmapData = d.heatmap;
+      if (Array.isArray(d.heatmap)) heatmapData = d.heatmap;
+      if ("heatmap_long" in d)
+        heatmapLongData = Array.isArray(d.heatmap_long)
+          ? d.heatmap_long : null;
+      if (Array.isArray(d.heatmap) || "heatmap_long" in d)
         renderHeatmap();
-      }
       if (Array.isArray(d.cho_mua_1) || Array.isArray(d.cho_mua_2)) {
         if (Array.isArray(d.cho_mua_1)) choMua1Data = d.cho_mua_1;
         if (Array.isArray(d.cho_mua_2)) choMua2Data = d.cho_mua_2;
@@ -908,10 +961,12 @@ function applyRsFallbackCache() {
   rsByDate.set(lastDate, entry
     ? { short: entry.short, long: entry.long }
     : { short: null, long: null });
-  if (Array.isArray(rsFallbackCache.heatmap)) {
+  if (Array.isArray(rsFallbackCache.heatmap))
     heatmapData = rsFallbackCache.heatmap;
-    renderHeatmap();
-  }
+  if (Array.isArray(rsFallbackCache.heatmapLong))
+    heatmapLongData = rsFallbackCache.heatmapLong;
+  if (Array.isArray(rsFallbackCache.heatmap) ||
+      Array.isArray(rsFallbackCache.heatmapLong)) renderHeatmap();
   if (Array.isArray(rsFallbackCache.choMua1) ||
       Array.isArray(rsFallbackCache.choMua2)) {
     if (Array.isArray(rsFallbackCache.choMua1)) {
@@ -1080,15 +1135,15 @@ function breadthZPass(histories) {
   return z < 1;
 }
 function heatmapGroup(rank) { return rank <= 10 ? 1 : rank <= 30 ? 2 : 3; }
-function buildHeatmapJS(histories, oldHeatmap) {
+function buildHeatmapJS(histories, oldHeatmap, periods) {
+  periods = periods || [5, 10, 20, 30];
   const scored = [];
   for (const [code, s] of histories) {
     if (code.length !== 3 || s.dates.length <= 250) continue;
     const n = s.closes.length;
     const volMA20 = s.volumes.slice(-20).reduce((a, b) => a + b, 0) / 20;
     if (volMA20 < 100000 || s.closes[n - 1] < 5) continue;
-    const refs = [s.closes[n - 6], s.closes[n - 11],
-      s.closes[n - 21], s.closes[n - 31]];
+    const refs = periods.map(p => s.closes[n - 1 - p]);
     if (refs.some(x => !(x > 0))) continue;
     const c = s.closes[n - 1];
     scored.push({ s: code,
@@ -1210,7 +1265,10 @@ async function runRsFallback(targetDate) {
           Math.round(((qty - (idx + 1)) / qty) * 100);
       });
     });
-    const heatmap = buildHeatmapJS(histories, heatmapData);
+    const heatmap = buildHeatmapJS(histories, heatmapData,
+      [5, 10, 20, 30]);
+    const heatmapLong = buildHeatmapJS(histories, heatmapLongData,
+      [32, 63, 126, 189]);
     const rsLongByCode = new Map(universe.map(code =>
       [code, values.get(code).long]));
     const [choMua1, choMua2] = buildChoMuaJS(histories, rsLongByCode);
@@ -1227,7 +1285,7 @@ async function runRsFallback(targetDate) {
       return;
     }
     rsFallbackCache = { date: targetDate, computedAt: Date.now(), values,
-      heatmap, choMua1, choMua2, marketCore, sectors };
+      heatmap, heatmapLong, choMua1, choMua2, marketCore, sectors };
     if (bars.length && bars[bars.length - 1].date === targetDate) {
       applyRsFallbackCache();
       draw();
@@ -3510,8 +3568,9 @@ function updateBoardTabCounts() {
     if (el) el.textContent = n != null ? "(" + n + ")" : ""; };
   set("countCho1", Array.isArray(choMua1Data) ? choMua1Data.length : null);
   set("countCho2", Array.isArray(choMua2Data) ? choMua2Data.length : null);
-  set("countTop", Array.isArray(heatmapData)
-    ? Math.min(60, heatmapData.length) : null);
+  const curTop = currentHeatmap();
+  set("countTop", Array.isArray(curTop)
+    ? Math.min(60, curTop.length) : null);
 }
 function applyLayoutState() {
   const layoutEl = document.getElementById("layout");
@@ -3544,6 +3603,17 @@ function applyLayoutState() {
 }
 function initLayoutControls() {
   applyLayoutState();
+  [["topModeShort", "short"], ["topModeLong", "long"]].forEach(
+    ([id, mode]) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener("click", () => {
+        topMode = mode;
+        try { localStorage.setItem("momentumlab-top60-mode", mode); }
+        catch (e) { /* session-only */ }
+        renderHeatmap();
+      });
+    });
+  renderHeatmap();
   // Draggable splitters between the 3 stacked boards.
   const dragBoard = (el, idx) => {
     el.addEventListener("pointerdown", e => {

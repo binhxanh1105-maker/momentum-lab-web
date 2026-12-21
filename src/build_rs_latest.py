@@ -8,6 +8,7 @@ plus MA10 breadth history).
 Output data/rs-latest.json:
 {"date","updated_at","valid_short","valid_long","rs":{SYM:[short,long]},
  "heatmap":[{"s","rs","v","shift"} x60], "heatmap_date",
+ "heatmap_long":[... x60], "heatmap_long_date",
  "cho_mua_1":[{"s","chg","h10"}], "cho_mua_2":[{"s","chg"}],
  "market_up": bool}
 null where a ticker's rank is undefined on that date.
@@ -20,7 +21,12 @@ tickers, code length exactly 3, BarCount > 250, MA(V,20) >= 100000,
 Close >= 5 (thousand VND). RSraw = 2*C/Ref(C,-5) + C/Ref(C,-10) +
 C/Ref(C,-20) + C/Ref(C,-30). Top 60 by RSraw; v=1 if last Volume >=
 MA(V,20)*1.5; shift UP/DN when the ticker's rank group (1-10/11-30/
-31-60) improves or worsens vs the previous heatmap.
+31-60) improves or worsens vs the previous heatmap. Since
+2026-12-21 there are two Top-60 boards with a UI toggle: "short term"
+is the 6-week board above; "long term" ranks over 3/4 of a year with
+RSraw_long = 2*C/Ref(C,-32) + C/Ref(C,-63) + C/Ref(C,-126) +
+C/Ref(C,-189), same filters/colors/spike/shift (shift vs the previous
+long-term board), stored as heatmap_long.
 
 Cho mua 1 = "Minervini Dashboard - 5 Filters (Add 10-Day Peak)"
 (M5F_): Liquidity C>=4.5 &
@@ -67,6 +73,8 @@ HEATMAP_MAX = 60
 HEATMAP_MIN_VOL_MA20 = 100000
 HEATMAP_MIN_PRICE = 5
 HEATMAP_VOL_SPIKE = 1.5
+HEATMAP_PERIODS_SHORT = (5, 10, 20, 30)      # 6 weeks
+HEATMAP_PERIODS_LONG = (32, 63, 126, 189)    # 3/4 year
 
 
 def fetch_recent(code, retries=3):
@@ -125,7 +133,8 @@ def heatmap_group(rank):
     return 1 if rank <= 10 else 2 if rank <= 30 else 3
 
 
-def build_heatmap(histories, old_heatmap):
+def build_heatmap(histories, old_heatmap, periods=HEATMAP_PERIODS_SHORT,
+                  label="short term"):
     """Top-60 RS heatmap per Van's AFL; None if not enough candidates."""
     scored = []
     for code, bars in histories.items():
@@ -137,7 +146,7 @@ def build_heatmap(histories, old_heatmap):
         vol_ma20 = sum(volumes[-20:]) / 20.0
         if vol_ma20 < HEATMAP_MIN_VOL_MA20 or closes[-1] < HEATMAP_MIN_PRICE:
             continue
-        refs = (closes[-6], closes[-11], closes[-21], closes[-31])
+        refs = tuple(closes[-p - 1] for p in periods)
         if any(r <= 0 for r in refs):
             continue
         c = closes[-1]
@@ -146,7 +155,7 @@ def build_heatmap(histories, old_heatmap):
         scored.append((code, rs_raw,
                        1 if volumes[-1] >= vol_ma20 * HEATMAP_VOL_SPIKE else 0,
                        days[-1]))
-    print(f"Heatmap candidates passing filters: {len(scored)}")
+    print(f"Heatmap ({label}) candidates passing filters: {len(scored)}")
     if len(scored) < HEATMAP_MAX:
         return None, None
     scored.sort(key=lambda x: x[1], reverse=True)
@@ -387,6 +396,7 @@ def main():
 
     # --- Boards over ALL listed tickers (reuse universe histories) ---
     old_heatmap, old_heatmap_date = None, None
+    old_heatmap_long, old_heatmap_long_date = None, None
     old_cho1 = old_cho2 = old_market_up = None
     old_market_core = None
     old_sectors = None
@@ -396,6 +406,9 @@ def main():
         if isinstance(old.get("heatmap"), list) and len(old["heatmap"]) == HEATMAP_MAX:
             old_heatmap = old["heatmap"]
             old_heatmap_date = old.get("heatmap_date")
+        if isinstance(old.get("heatmap_long"), list) and len(old["heatmap_long"]) == HEATMAP_MAX:
+            old_heatmap_long = old["heatmap_long"]
+            old_heatmap_long_date = old.get("heatmap_long_date")
         if isinstance(old.get("cho_mua_1"), list):
             old_cho1 = old["cho_mua_1"]
         if isinstance(old.get("cho_mua_2"), list):
@@ -409,6 +422,7 @@ def main():
     except Exception:  # noqa: BLE001 - no/invalid old file: no UP/DN base
         pass
     heatmap, heatmap_date = None, None
+    heatmap_long, heatmap_long_date = None, None
     cho1 = cho2 = market_up = None
     scan_ok = False
     try:
@@ -436,14 +450,28 @@ def main():
             if heatmap is None:
                 print("WARNING: fewer than 60 heatmap candidates; keeping "
                       "old heatmap.", file=sys.stderr)
+            heatmap_long, heatmap_long_date = build_heatmap(
+                histories, old_heatmap_long, HEATMAP_PERIODS_LONG,
+                "long term")
+            if heatmap_long is None:
+                print("WARNING: fewer than 60 long-term heatmap "
+                      "candidates; keeping old long-term heatmap.",
+                      file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - RS snapshot must still update
         print(f"WARNING: board scan failed ({exc}); keeping old boards.",
               file=sys.stderr)
     if heatmap is None:
         heatmap, heatmap_date = old_heatmap, old_heatmap_date
+    if heatmap_long is None:
+        heatmap_long, heatmap_long_date = (old_heatmap_long,
+                                           old_heatmap_long_date)
     if heatmap:
-        print(f"Heatmap date {heatmap_date}; top 10: " + ", ".join(
-            f"{c['s']} {c['rs']:.2f}" for c in heatmap[:10]))
+        print(f"Heatmap short term date {heatmap_date}; top 10: " +
+              ", ".join(f"{c['s']} {c['rs']:.2f}" for c in heatmap[:10]))
+    if heatmap_long:
+        print(f"Heatmap long term date {heatmap_long_date}; top 10: " +
+              ", ".join(f"{c['s']} {c['rs']:.2f}"
+                        for c in heatmap_long[:10]))
 
     # --- Cho mua 1 / Cho mua 2 boards ---
     if scan_ok:
@@ -492,6 +520,8 @@ def main():
         "rs": rs,
         "heatmap": heatmap,
         "heatmap_date": heatmap_date,
+        "heatmap_long": heatmap_long,
+        "heatmap_long_date": heatmap_long_date,
         "cho_mua_1": cho1,
         "cho_mua_2": cho2,
         "market_up": market_up,
