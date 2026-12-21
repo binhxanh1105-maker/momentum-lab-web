@@ -394,7 +394,58 @@
     #fundWrap { flex: none; }
     #boardsCol .choGrid { grid-auto-rows: auto; }
   }
+
+  /* 2026-12-21 v4: fix left-panel bottom whitespace + Cho mua void.
+     Root cause: <table> as flex/grid item is blockified, so height:100%
+     never distributed to rows; basis-auto flex children sized to content.
+     Now: ibdBox is a definite fr-row grid, tables sit in wrapper divs
+     (not flex/grid items) with height:100%, quarterly anchored bottom. */
+  @media (min-width: 901px) {
+    #fundCol { display: flex; flex-direction: column; height: 100%; }
+    #ibdBox { flex: 2.7 1 0; min-height: 0; overflow: hidden;
+      display: grid; font-size: 13px; line-height: 1.35;
+      padding: 8px 10px;
+      grid-template-rows: minmax(0, 1.2fr) auto minmax(0, 1.05fr) auto
+        minmax(0, 0.95fr) auto; }
+    #ibdBox:empty { display: none; }
+    #ibdBox .ibdGrid { min-height: 0; height: 100%;
+      grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+    .annualWrap { height: 100%; min-height: 0; }
+    .annualWrap table { height: 100%; font-size: 13px; }
+    #ibdBox .ibdGrid td { padding: 3px 2px; vertical-align: middle; }
+    #ibdBox .ratingList { height: 100%; min-height: 0; display: flex;
+      flex-direction: column; justify-content: space-evenly; }
+    #ibdBox .ratingItem { font-size: 13px; padding: 2px 0;
+      align-items: center; }
+    #ibdBox table { font-size: 13px; }
+    .fundBlockTitle { font-size: 13px; margin-top: 8px; padding-top: 5px; }
+    .fundStats { min-height: 0; height: 100%;
+      align-content: space-evenly; grid-auto-rows: 1fr; }
+    .fundStats .ratingItem { font-size: 12.5px; padding: 2px 0;
+      align-items: center; }
+    .topGroupList { min-height: 0; height: 100%; display: flex;
+      flex-direction: column; justify-content: space-evenly; }
+    .topGroupRow { flex: 1 1 0; align-items: center; font-size: 12.5px;
+      padding: 2px 0; }
+    #ibdBox .ibdNote { font-size: 10.5px; margin-top: 6px; }
+    #fundWrap { flex: 0.85 1 0; min-height: 0; overflow: hidden;
+      display: flex; flex-direction: column; padding: 6px 8px; }
+    #fundWrap .fundPanel { flex: 1 1 auto; min-height: 0; height: auto;
+      display: flex; flex-direction: column; }
+    .qWrap { flex: 1 1 auto; min-height: 0; }
+    .qWrap table { height: 100%; font-size: 13px; }
+    #fundWrap .fundPanel td { padding: 4px 3px; vertical-align: middle; }
+    #fundWrap .fundPanel th { padding: 3px; }
+    #fundWrap .fundTitle { font-size: 14px; }
+    /* Boards: explicit template rows set in renderChoMua stretch cards
+       to fill the section (grid-auto-rows:1fr did not in a scroll box). */
+    #boardsCol .choGrid { flex: 1 1 0; min-height: 0; overflow-y: auto;
+      align-content: stretch; }
+    #boardsCol .choGrid .cell { height: 100%; min-height: 38px; }
+    #boardsCol .choGrid .empty { height: 100%; }
+  }
 </style>
+
 </head>
 <body>
 <header>
@@ -523,6 +574,10 @@ function renderChoMua() {
     const board = document.getElementById(id);
     if (!board) return;
     board.innerHTML = "";
+    const nCells = Array.isArray(data) ? Math.min(data.length, 60) : 0;
+    board.style.gridTemplateRows = nCells
+      ? "repeat(" + Math.ceil(nCells / 6) + ", minmax(38px, 1fr))"
+      : "1fr";
     if (!Array.isArray(data)) {
       const div = document.createElement("div");
       div.className = "empty";
@@ -1550,8 +1605,8 @@ function renderFundamentals() {
     ? fundamentalsData.updated_at.slice(0, 10) : "";
   if (ibdBox) {
     ibdBox.innerHTML =
-      '<div class="ibdGrid"><table><tr><th>Year</th><th>EPS</th>' +
-      "<th>High</th><th>Low</th></tr>" + annualRows + "</table>" +
+      '<div class="ibdGrid"><div class="annualWrap"><table><tr><th>Year</th><th>EPS</th>' +
+      "<th>High</th><th>Low</th></tr>" + annualRows + "</table></div>" +
       '<div class="ratingList">' + ratings + "</div></div>" +
       '<div class="fundBlockTitle">Ownership / Trading / Profitability</div>' +
       '<div class="fundStats">' + stats + "</div>" +
@@ -1570,10 +1625,10 @@ function renderFundamentals() {
     '<section class="fundPanel"><div class="fundTitle">' + symbol +
     " · 4 quý gần nhất" +
     ' <span class="dim">so với cùng kỳ năm trước · tỷ đồng</span></div>' +
-    "<table><tr><th>Quarterly</th><th>EPS</th><th>%Chg</th><th>" +
+    "<div class=\"qWrap\"><table><tr><th>Quarterly</th><th>EPS</th><th>%Chg</th><th>" +
     salesLabel + "</th><th>%Chg</th><th>Income %Chg</th></tr>" +
     (qRows || '<tr><td colspan="6" class="na">chưa có dữ liệu quý</td></tr>') +
-    "</table>" +
+    "</table></div>" +
     '<div class="fundNote">Sales/Income tỷ đồng · Income = LNST công ty mẹ · ' +
     "N/A khi kỳ gốc âm hoặc đổi dấu</div></section>";
   finish();
