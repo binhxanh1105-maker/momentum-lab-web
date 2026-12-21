@@ -258,7 +258,7 @@
   #fundCol.collapsed, #boardsCol.collapsed { flex-basis: 32px; width: 32px; }
   #fundCol.collapsed > *:not(.panelHead),
   #boardsCol.collapsed > *:not(.panelHead) { display: none !important; }
-  #fundCol.collapsed .panelTitle, #boardsCol.collapsed #boardTabs {
+  #fundCol.collapsed .panelTitle, #boardsCol.collapsed .panelTitle {
     display: none; }
   #fundCol.collapsed .panelHead, #boardsCol.collapsed .panelHead {
     justify-content: center; padding: 4px 2px; }
@@ -300,6 +300,48 @@
     #ibdBox { overflow-y: visible; }
     #fundWrap { overflow-y: visible; }
   }
+
+  /* 2026-12-21 v2: dense IBD left panel; right panel shows all 3
+     boards at once (compact Top 60, Cho mua 1, Cho mua 2). */
+  #layout { --fundW: 380px; --boardsW: 380px; }
+  #boardsCol .panelTitle { flex:1 1 auto; }
+  #boardsCol .boardWrap { display:flex !important; flex:1 1 0; min-height:0; }
+  #boardsCol .boardTitle { display:flex; justify-content:space-between;
+    padding:4px 8px; font-size:13px; }
+  #boardsCol .boardTitle .cnt { color:#00e600; }
+  .boardHSplit { flex:0 0 7px; cursor:ns-resize; background:#1c1c1c;
+    border-top:1px solid #333; border-bottom:1px solid #333; touch-action:none; }
+  .boardHSplit:hover,.boardHSplit.dragging { background:#14532d; }
+  #heatmap { grid-template-columns:repeat(10,1fr);
+    grid-template-rows:repeat(6,1fr); gap:1px; padding:1px; overflow:hidden; }
+  #heatmap .cell { padding:1px 0; border-radius:2px; }
+  #heatmap .cell .sym { font-size:11px; line-height:1.05; }
+  #heatmap .cell .rs { font-size:8.5px; line-height:1.05; }
+  #heatmap .cell .vol { top:0; left:2px; font-size:8px; }
+  #heatmap .cell .shift { top:0; right:1px; font-size:7.5px; }
+  #boardsCol .choGrid .cell { min-height:40px; padding:2px 0; }
+  #boardsCol .choGrid .cell .sym { font-size:12px; }
+  #boardsCol .choGrid .cell .chg { font-size:10px; }
+  #ibdBox { font-size:12px; line-height:1.3; }
+  #ibdBox .ibdGrid { grid-template-columns:158px 1fr; gap:8px; }
+  #ibdBox table,#ibdBox .ratingItem { font-size:11.5px; }
+  .fundBlockTitle { font-weight:700; border-top:1px solid #000;
+    margin-top:6px; padding-top:4px; font-size:12px; }
+  .fundStats { display:grid; grid-template-columns:1fr 1fr; column-gap:12px; }
+  .fundStats .ratingItem { font-size:11.5px; border-bottom:1px dotted #bbb;
+    padding:1.5px 0; }
+  .topGroupRow { display:flex; justify-content:space-between; gap:6px;
+    width:100%; background:#fff; color:#000; border:0;
+    border-bottom:1px dotted #bbb; padding:2px 0; font-size:11.5px;
+    cursor:pointer; text-align:left; }
+  .topGroupRow:hover { background:#e8f5e9; }
+  .topGroupRow .sym { font-weight:700; }
+  @media (max-width:900px){
+    #boardsCol .boardWrap { flex:none !important; }
+    #heatmap { grid-template-rows:repeat(6,minmax(40px,auto)); }
+    .boardHSplit { display:none; }
+    #ibdBox .ibdGrid { grid-template-columns:150px 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -337,25 +379,22 @@
   </div>
   <div class="vsplit" id="splitRight" title="Kéo để chỉnh độ rộng panel bảng (nháy đúp: mặc định)"></div>
   <aside id="boardsCol" aria-label="Bảng cổ phiếu">
-    <div class="panelHead">
-      <span id="boardTabs">
-        <button type="button" data-board="cho1">Chờ mua 1</button>
-        <button type="button" data-board="cho2">Chờ mua 2</button>
-        <button type="button" data-board="top">Top 60</button>
-      </span>
+    <div class="panelHead"><span class="panelTitle">Bảng cổ phiếu</span>
       <button id="boardsCollapse" type="button" title="Thu nhỏ / phóng to panel bảng">›</button>
     </div>
+    <section class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu mạnh">
+      <div class="boardTitle"><span>Top 60 cổ phiếu mạnh</span><span class="cnt" id="countTop"></span></div>
+      <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
+    </section>
+    <div class="boardHSplit" id="boardSplit1" title="Kéo để chỉnh chiều cao Top 60 / Chờ mua 1 (nháy đúp: mặc định)"></div>
     <section class="boardWrap" id="boardCho1" aria-label="Chờ mua 1">
-      <div class="boardTitle">Chờ mua 1</div>
+      <div class="boardTitle"><span>Chờ mua 1</span><span class="cnt" id="countCho1"></span></div>
       <div class="choGrid" id="choMua1"><div class="empty">chưa có dữ liệu Chờ mua 1</div></div>
     </section>
+    <div class="boardHSplit" id="boardSplit2" title="Kéo để chỉnh chiều cao Chờ mua 1 / Chờ mua 2 (nháy đúp: mặc định)"></div>
     <section class="boardWrap" id="boardCho2" aria-label="Chờ mua 2">
-      <div class="boardTitle">Chờ mua 2</div>
+      <div class="boardTitle"><span>Chờ mua 2</span><span class="cnt" id="countCho2"></span></div>
       <div class="choGrid" id="choMua2"><div class="empty">chưa có dữ liệu Chờ mua 2</div></div>
-    </section>
-    <section class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu mạnh">
-      <div class="boardTitle">Top 60 cổ phiếu mạnh</div>
-      <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
     </section>
   </aside>
 </div>
@@ -1345,22 +1384,110 @@ function renderFundamentals() {
       ? fmtNum(entry.funds_pct, 1) + "%" : "—"),
   ].join("");
 
-  // Annual table: Year | EPS (Van 2026-12-18: no High/Low columns).
-  const annualRows = entry.annual.map(a =>
-    "<tr><td>" + a[0] + "</td><td>" + fmtNum(a[1]) + "</td></tr>").join("");
+  // Annual table Year | EPS | Price High | Price Low (IBD image;
+  // High/Low from adjusted chart bars of that year, nghìn đồng).
+  const yearHL = {};
+  for (const b of bars) {
+    const y = b.date.slice(0, 4);
+    if (!yearHL[y]) yearHL[y] = { hi: b.h, lo: b.l };
+    else { yearHL[y].hi = Math.max(yearHL[y].hi, b.h);
+           yearHL[y].lo = Math.min(yearHL[y].lo, b.l); }
+  }
+  const annualRows = entry.annual.map(a => {
+    const hl = yearHL[a[0]];
+    return "<tr><td>" + a[0] + "</td><td>" + fmtNum(a[1]) + "</td><td>" +
+      (hl ? fmtNum(hl.hi, 1) : "—") + "</td><td>" +
+      (hl ? fmtNum(hl.lo, 1) : "—") + "</td></tr>";
+  }).join("");
+  // Extra dense stats from real data: bars, snapshot RS, fundamentals.
+  const lastBar = bars.length ? bars[bars.length - 1] : null;
+  const rsEntry = lastBar && rsByDate ? rsByDate.get(lastBar.date) : null;
+  const rsShort = rsEntry && rsEntry.short != null ? rsEntry.short
+    : (snapshotRS && Array.isArray(snapshotRS[symbol]) ? snapshotRS[symbol][0] : null);
+  const mom = lastBar && lastBar.momLine != null ? lastBar.momLine : null;
+  let hi52 = null, lo52 = null;
+  if (bars.length) { const w = bars.slice(-252);
+    hi52 = Math.max(...w.map(b => b.h)); lo52 = Math.min(...w.map(b => b.l)); }
+  const pctFromHi = close != null && hi52 ? (close / hi52 - 1) * 100 : null;
+  let upVol50 = 0, downVol50 = 0;
+  bars.slice(-50).forEach((b, i, w) => {
+    const prev = i > 0 ? w[i - 1].c
+      : (bars.length > 50 ? bars[bars.length - 51].c : b.c);
+    if (b.c > prev) upVol50 += b.v; else if (b.c < prev) downVol50 += b.v;
+  });
+  const udRatio = downVol50 > 0 ? upVol50 / downVol50 : null;
+  const avgVol = n => bars.length
+    ? bars.slice(-n).reduce((t, b) => t + b.v, 0) / Math.min(n, bars.length)
+    : null;
+  const avgGtgd20 = bars.length
+    ? bars.slice(-20).reduce((t, b) => t + b.c * b.v, 0) /
+      Math.min(20, bars.length) / 1e6 : null;  // tỷ đồng
+  const peRange = (() => {
+    const vals = [];
+    for (const a of entry.annual.slice(-5)) {
+      const hl = yearHL[a[0]];
+      if (hl && a[1] > 0) vals.push(hl.lo * 1000 / a[1], hl.hi * 1000 / a[1]);
+    }
+    return vals.length ? [Math.min(...vals), Math.max(...vals)] : null;
+  })();
+  const latestAnnual = entry.annual.length
+    ? entry.annual[entry.annual.length - 1] : null;
+  const bvps = latestAnnual && entry.roe > 0 && entry.shares
+    ? latestAnnual[3] * 1e9 / (entry.roe / 100) / entry.shares : null;
+  const stats = [
+    item("RS Short / Long", (rsShort != null ? rsShort : "—") + " / " +
+      (rsLong != null ? rsLong : "—")),
+    item("Momentum", mom != null ? fmtNum(mom, 2) : "—"),
+    item("52w High / Low", hi52 != null
+      ? fmtNum(hi52, 1) + " / " + fmtNum(lo52, 1) : "—"),
+    item("% from 52w High", pctFromHi != null
+      ? fmtNum(pctFromHi, 1) + "%" : "—"),
+    item("U/D Vol Ratio (50)", udRatio != null ? fmtNum(udRatio, 2) : "—"),
+    item("Avg Vol 20 / 50", avgVol(20) != null
+      ? fmtNum(avgVol(20) / 1e6, 2) + " / " + fmtNum(avgVol(50) / 1e6, 2) + " tr"
+      : "—"),
+    item("GTGD TB20", avgGtgd20 != null ? fmtNum(avgGtgd20, 1) + " tỷ" : "—"),
+    item("EPS TTM", entry.eps_ttm != null ? fmtNum(entry.eps_ttm) + "đ" : "—"),
+    item("ROE", entry.roe != null ? fmtNum(entry.roe, 1) + "%" : "—"),
+    item("Pre-tax Margin", entry.pretax_margin != null
+      ? fmtNum(entry.pretax_margin, 1) + "%" : "—"),
+    item("After-tax Margin", entry.aftertax_margin != null
+      ? fmtNum(entry.aftertax_margin, 1) + "%" : "—"),
+    item("5Y P/E Range", peRange
+      ? fmtNum(peRange[0], 1) + "–" + fmtNum(peRange[1], 1) : "—"),
+    item("Book Value/cp*", bvps != null ? fmtNum(bvps) + "đ" : "—"),
+    item("Sales " + (latestAnnual ? latestAnnual[0] : ""),
+      latestAnnual ? fmtNum(latestAnnual[2]) + " tỷ" : "—"),
+    item("Income " + (latestAnnual ? latestAnnual[0] : ""),
+      latestAnnual ? fmtNum(latestAnnual[3]) + " tỷ" : "—"),
+    item("Group", escHtml(entry.group || "—")),
+  ].join("");
+  // Top RS in Group (same ICB group, RS Long from snapshot/fallback).
+  const rsMap = rsLongMap();
+  const groupKey = Object.values(fundamentalsData.tickers)
+    .filter(t => t.group === entry.group).length >= 5 ? "group" : "group2";
+  const topGroup = Object.entries(fundamentalsData.tickers)
+    .filter(([sym, t]) => t[groupKey] === entry[groupKey] && rsMap.has(sym))
+    .map(([sym]) => [sym, rsMap.get(sym)])
+    .sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const topGroupHtml = topGroup.length
+    ? topGroup.map(([sym, rs]) =>
+        '<button type="button" class="topGroupRow" data-sym="' + sym +
+        '"><span class="sym">' + sym + (sym === symbol ? " ●" : "") +
+        '</span><span>RS ' + rs + "</span></button>").join("")
+    : '<div class="fundNote">chưa có RS nhóm</div>';
 
   // Latest 4 quarters vs same quarter a year earlier.
   const qMap = new Map(entry.quarters.map(q => [q[0] + "Q" + q[1], q]));
   const qRows = entry.quarters.slice(-4).reverse().map(q => {
     const prev = qMap.get((q[0] - 1) + "Q" + q[1]);
     const margin = q[3] > 0 ? q[5] / q[3] * 100 : null;
-    return "<tr><td>Q" + q[1] + "/" + q[0] + "</td><td>" + fmtNum(q[2]) +
-      "</td><td>" + fmtSignedPct(prev ? yoyPct(q[2], prev[2]) : null) +
+    return "<tr><td>Q" + q[1] + "/" + String(q[0]).slice(2) + "</td><td>" +
+      fmtNum(q[2]) + "</td><td>" +
+      fmtSignedPct(prev ? yoyPct(q[2], prev[2]) : null) +
       "</td><td>" + fmtNum(q[3]) + "</td><td>" +
       fmtSignedPct(prev ? yoyPct(q[3], prev[3]) : null) + "</td><td>" +
-      fmtNum(q[4]) + "</td><td>" +
-      fmtSignedPct(prev ? yoyPct(q[4], prev[4]) : null) + "</td><td>" +
-      (margin != null ? fmtNum(margin, 1) + "%" : "—") + "</td></tr>";
+      fmtSignedPct(prev ? yoyPct(q[4], prev[4]) : null) + "</td></tr>";
   }).join("");
   const salesLabel = entry.com_type === "NH" ? "Thu nhập HĐ"
     : entry.com_type === "BH" ? "Doanh thu BH" : "Sales";
@@ -1371,25 +1498,31 @@ function renderFundamentals() {
     ? fundamentalsData.updated_at.slice(0, 10) : "";
   if (ibdBox) {
     ibdBox.innerHTML =
-      '<div class="ibdGrid"><table><tr><th>Year</th><th>EPS (đ)</th></tr>' +
-      annualRows + "</table>" +
+      '<div class="ibdGrid"><table><tr><th>Year</th><th>EPS</th>' +
+      "<th>High</th><th>Low</th></tr>" + annualRows + "</table>" +
       '<div class="ratingList">' + ratings + "</div></div>" +
+      '<div class="fundBlockTitle">Ownership / Trading / Profitability</div>' +
+      '<div class="fundStats">' + stats + "</div>" +
+      '<div class="fundBlockTitle">Top RS in Group · ' +
+      escHtml(entry[groupKey] || "") + "</div>" + topGroupHtml +
       '<div class="ibdNote">' + escHtml(entry.group) + " · BCTC " +
       escHtml(entry.latest_period || "—") + staleTxt +
-      " · Funds = % tổ chức · IBD-style / 364 mã · Vietcap" +
+      " · Funds = % tổ chức · *BV ước từ ROE · IBD-style / 364 mã · Vietcap" +
       (updatedTxt ? " " + updatedTxt.slice(5).split("-").reverse().join("/") : "") +
       "</div>";
   }
+  if (ibdBox) ibdBox.querySelectorAll(".topGroupRow").forEach(btn =>
+    btn.addEventListener("click", () => load(btn.dataset.sym, false)));
   wrap.innerHTML =
     '<section class="fundPanel"><div class="fundTitle">' + symbol +
     " · 4 quý gần nhất" +
     ' <span class="dim">so với cùng kỳ năm trước · tỷ đồng</span></div>' +
-    "<table><tr><th>Quý</th><th>EPS (đ)</th><th>YoY</th><th>" + salesLabel +
-    "</th><th>YoY</th><th>Income</th><th>YoY</th><th>Pre-tax margin</th></tr>" +
-    (qRows || '<tr><td colspan="8" class="na">chưa có dữ liệu quý</td></tr>') +
+    "<table><tr><th>Quarterly</th><th>EPS</th><th>%Chg</th><th>" +
+    salesLabel + "</th><th>%Chg</th><th>Income %Chg</th></tr>" +
+    (qRows || '<tr><td colspan="6" class="na">chưa có dữ liệu quý</td></tr>') +
     "</table>" +
-    '<div class="fundNote">Income = LNST công ty mẹ · EPS quý = Income / số ' +
-    "cổ phiếu · N/A khi kỳ gốc âm hoặc đổi dấu lợi nhuận</div></section>";
+    '<div class="fundNote">Sales/Income tỷ đồng · Income = LNST công ty mẹ · ' +
+    "N/A khi kỳ gốc âm hoặc đổi dấu</div></section>";
   finish();
 }
 
@@ -3253,9 +3386,9 @@ window.addEventListener("resize", resize);
 
 // ---- 2026-12-21 three-column layout: left fundamentals, center chart,
 // right boards-as-tabs; draggable splitters, collapse/expand, persisted.
-const LAYOUT_KEY = "momentumlab-layout-v1";
-const LAYOUT_DEFAULTS = { fundW: 340, boardsW: 360, fundCollapsed: false,
-  boardsCollapsed: false, board: "top", fundTopH: null };
+const LAYOUT_KEY = "momentumlab-layout-v2";
+const LAYOUT_DEFAULTS = { fundW: 380, boardsW: 380, fundCollapsed: false,
+  boardsCollapsed: false, fundTopH: null, boardFrac: [0.42, 0.29, 0.29] };
 let layoutState = Object.assign({}, LAYOUT_DEFAULTS);
 try {
   const savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY));
@@ -3267,15 +3400,12 @@ function saveLayoutState() {
   catch (e) { /* session-only */ }
 }
 function updateBoardTabCounts() {
-  const counts = { cho1: Array.isArray(choMua1Data) ? choMua1Data.length : null,
-    cho2: Array.isArray(choMua2Data) ? choMua2Data.length : null,
-    top: Array.isArray(heatmapData) ? Math.min(60, heatmapData.length) : null };
-  const names = { cho1: "Chờ mua 1", cho2: "Chờ mua 2", top: "Top 60" };
-  document.querySelectorAll("#boardTabs button").forEach(btn => {
-    const n = counts[btn.dataset.board];
-    btn.textContent = names[btn.dataset.board] +
-      (n != null ? " (" + n + ")" : "");
-  });
+  const set = (id, n) => { const el = document.getElementById(id);
+    if (el) el.textContent = n != null ? "(" + n + ")" : ""; };
+  set("countCho1", Array.isArray(choMua1Data) ? choMua1Data.length : null);
+  set("countCho2", Array.isArray(choMua2Data) ? choMua2Data.length : null);
+  set("countTop", Array.isArray(heatmapData)
+    ? Math.min(60, heatmapData.length) : null);
 }
 function applyLayoutState() {
   const layoutEl = document.getElementById("layout");
@@ -3289,13 +3419,14 @@ function applyLayoutState() {
     layoutState.fundCollapsed ? "›" : "‹";
   document.getElementById("boardsCollapse").textContent =
     layoutState.boardsCollapsed ? "‹" : "›";
-  const boardIds = { cho1: "boardCho1", cho2: "boardCho2", top: "heatmapWrap" };
-  if (!boardIds[layoutState.board]) layoutState.board = "top";
-  Object.entries(boardIds).forEach(([k, id]) =>
-    document.getElementById(id).classList
-      .toggle("boardActive", k === layoutState.board));
-  document.querySelectorAll("#boardTabs button").forEach(btn =>
-    btn.classList.toggle("active", btn.dataset.board === layoutState.board));
+  if (!Array.isArray(layoutState.boardFrac) ||
+      layoutState.boardFrac.length !== 3 ||
+      !layoutState.boardFrac.every(v => isFinite(v) && v > 0))
+    layoutState.boardFrac = LAYOUT_DEFAULTS.boardFrac.slice();
+  ["heatmapWrap", "boardCho1", "boardCho2"].forEach((id, i) => {
+    document.getElementById(id).style.flex =
+      layoutState.boardFrac[i] + " 1 0";
+  });
   const ibd = document.getElementById("ibdBox");
   if (layoutState.fundTopH) {
     ibd.style.flex = "0 0 " + layoutState.fundTopH + "px";
@@ -3305,11 +3436,36 @@ function applyLayoutState() {
 }
 function initLayoutControls() {
   applyLayoutState();
-  document.querySelectorAll("#boardTabs button").forEach(btn =>
-    btn.addEventListener("click", () => {
-      layoutState.board = btn.dataset.board;
+  // Draggable splitters between the 3 stacked boards.
+  const dragBoard = (el, idx) => {
+    el.addEventListener("pointerdown", e => {
+      if (window.innerWidth <= 900) return;
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      el.classList.add("dragging");
+      const col = document.getElementById("boardsCol");
+      const y0 = e.clientY, f0 = layoutState.boardFrac.slice();
+      const move = ev => {
+        const d = (ev.clientY - y0) / Math.max(200, col.offsetHeight);
+        const lo = 0.12 - f0[idx], hi = f0[idx + 1] - 0.12;
+        const dd = Math.max(lo, Math.min(hi, d));
+        layoutState.boardFrac = f0.slice();
+        layoutState.boardFrac[idx] += dd;
+        layoutState.boardFrac[idx + 1] -= dd;
+        applyLayoutState();
+      };
+      const up = () => { el.classList.remove("dragging");
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up); saveLayoutState(); };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+    });
+    el.addEventListener("dblclick", () => {
+      layoutState.boardFrac = LAYOUT_DEFAULTS.boardFrac.slice();
       saveLayoutState(); applyLayoutState();
-    }));
+    });
+  };
+  dragBoard(document.getElementById("boardSplit1"), 0);
+  dragBoard(document.getElementById("boardSplit2"), 1);
   document.getElementById("fundCollapse").addEventListener("click", () => {
     layoutState.fundCollapsed = !layoutState.fundCollapsed;
     saveLayoutState(); applyLayoutState(); resize();
