@@ -224,6 +224,82 @@
     button { padding: 5px 7px; font-size: 13px; }
     #heatmap .cell .sym { font-size: 14px; }
   }
+
+  /* 2026-12-21 layout (Van, IBD reference): left fundamental panel,
+     center chart, right single panel with the 3 boards as tabs.
+     Draggable splitters + collapse/expand, persisted in localStorage. */
+  #layout { --fundW: 340px; --boardsW: 360px; align-items: stretch; }
+  #fundCol { flex: 0 0 var(--fundW); width: var(--fundW); min-width: 0;
+    display: flex; flex-direction: column; background: #fff; color: #000;
+    overflow: hidden; }
+  #boardsCol { flex: 0 0 var(--boardsW); width: var(--boardsW); min-width: 0;
+    display: flex; flex-direction: column; background: #000;
+    overflow: hidden; }
+  .panelHead { display: flex; align-items: center; gap: 4px;
+    padding: 4px 6px; background: #111; color: #fff;
+    border-bottom: 1px solid #333; }
+  .panelHead .panelTitle { font-size: 13px; font-weight: 700;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .panelHead button { padding: 2px 8px; font-size: 14px; line-height: 1.2; }
+  #fundCollapse { margin-left: auto; }
+  #boardTabs { display: flex; gap: 3px; flex: 1 1 auto; min-width: 0; }
+  #boardTabs button { flex: 1 1 0; padding: 4px 2px; font-size: 12.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #boardTabs button.active { background: #14532d; border-color: #00e600;
+    color: #fff; font-weight: 700; }
+  .vsplit { flex: 0 0 7px; cursor: ew-resize; background: #1c1c1c;
+    border-left: 1px solid #333; border-right: 1px solid #333;
+    touch-action: none; }
+  .vsplit:hover, .vsplit.dragging { background: #14532d; }
+  .hsplit { flex: 0 0 7px; cursor: ns-resize; background: #ddd;
+    border-top: 1px solid #999; border-bottom: 1px solid #999;
+    touch-action: none; }
+  .hsplit:hover, .hsplit.dragging { background: #9fd8ae; }
+  #fundCol.collapsed, #boardsCol.collapsed { flex-basis: 32px; width: 32px; }
+  #fundCol.collapsed > *:not(.panelHead),
+  #boardsCol.collapsed > *:not(.panelHead) { display: none !important; }
+  #fundCol.collapsed .panelTitle, #boardsCol.collapsed #boardTabs {
+    display: none; }
+  #fundCol.collapsed .panelHead, #boardsCol.collapsed .panelHead {
+    justify-content: center; padding: 4px 2px; }
+  /* IBD box now lives in the left panel, not overlaid on the price pane */
+  #ibdBox { position: static; width: auto; max-width: none; flex: 0 1 auto;
+    overflow-y: auto; pointer-events: auto; border: 0;
+    background: #fff; padding: 6px 8px; font-size: 12px; }
+  #ibdBox .ibdGrid { grid-template-columns: 96px 1fr; }
+  #ibdBox table, #ibdBox .ratingItem { font-size: 12px; }
+  #ibdBox .ibdNote { white-space: normal; }
+  #fundWrap { flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    display: block; padding: 6px; background: #fff; border-top: 0; }
+  #fundWrap .fundPanel { border: 0; background: #fff; color: #000;
+    padding: 2px; }
+  #fundWrap .fundTitle { color: #000; }
+  #fundWrap .fundTitle .dim { color: #555; }
+  #fundWrap .fundPanel th { color: #333; border-bottom: 1px solid #999; }
+  #fundWrap .fundPanel td { color: #000; }
+  #fundWrap .fundPanel .pos { color: #007000; }
+  #fundWrap .fundPanel .neg { color: #c00000; }
+  #fundWrap .fundNote { color: #555; }
+  #fundWrap .fundEmpty { color: #555; }
+  #stockCol { flex: 1 1 auto; min-width: 0; }
+  /* Boards inside the right tab panel: one visible at a time */
+  #boardsCol .boardWrap { flex: 1 1 auto; min-height: 0; display: none; }
+  #boardsCol .boardWrap.boardActive { display: flex; }
+  #boardsCol .boardTitle { display: none; }
+  #choMua { display: contents; }
+  #heatmapWrap { flex: 1 1 auto; width: auto; }
+  @media (max-width: 900px) {
+    #layout { flex-direction: column; height: auto !important; }
+    .vsplit { display: none; }
+    #stockCol { order: 1; width: 100%; }
+    #boardsCol { order: 2; flex: none; width: 100%; }
+    #fundCol { order: 3; flex: none; width: 100%; }
+    #fundCol.collapsed, #boardsCol.collapsed { width: 100%; flex-basis: auto; }
+    #boardsCol .choGrid { overflow-y: visible; }
+    #heatmap { grid-template-rows: repeat(10, minmax(52px, auto)); }
+    #ibdBox { overflow-y: visible; }
+    #fundWrap { overflow-y: visible; }
+  }
 </style>
 </head>
 <body>
@@ -249,23 +325,38 @@
   <div id="status"></div>
 </header>
 <div id="layout">
-  <div id="stockCol">
-    <div id="chartWrap"><canvas id="chart"></canvas><div id="ibdBox"></div></div>
+  <aside id="fundCol" aria-label="Thông số cơ bản">
+    <div class="panelHead"><span class="panelTitle">Thông số cơ bản</span><button id="fundCollapse" type="button" title="Thu nhỏ / phóng to panel cơ bản">‹</button></div>
+    <div id="ibdBox"></div>
+    <div class="hsplit" id="fundHSplit" title="Kéo để chỉnh chiều cao phần trên / bảng quý (nháy đúp: mặc định)"></div>
     <div id="fundWrap"><div class="fundPanel"><div class="fundEmpty">đang tải dữ liệu cơ bản...</div></div></div>
+  </aside>
+  <div class="vsplit" id="splitLeft" title="Kéo để chỉnh độ rộng panel cơ bản (nháy đúp: mặc định)"></div>
+  <div id="stockCol">
+    <div id="chartWrap"><canvas id="chart"></canvas></div>
   </div>
-  <aside id="choMua">
-    <section class="boardWrap" aria-label="Chờ mua 1">
+  <div class="vsplit" id="splitRight" title="Kéo để chỉnh độ rộng panel bảng (nháy đúp: mặc định)"></div>
+  <aside id="boardsCol" aria-label="Bảng cổ phiếu">
+    <div class="panelHead">
+      <span id="boardTabs">
+        <button type="button" data-board="cho1">Chờ mua 1</button>
+        <button type="button" data-board="cho2">Chờ mua 2</button>
+        <button type="button" data-board="top">Top 60</button>
+      </span>
+      <button id="boardsCollapse" type="button" title="Thu nhỏ / phóng to panel bảng">›</button>
+    </div>
+    <section class="boardWrap" id="boardCho1" aria-label="Chờ mua 1">
       <div class="boardTitle">Chờ mua 1</div>
       <div class="choGrid" id="choMua1"><div class="empty">chưa có dữ liệu Chờ mua 1</div></div>
     </section>
-    <section class="boardWrap" aria-label="Chờ mua 2">
+    <section class="boardWrap" id="boardCho2" aria-label="Chờ mua 2">
       <div class="boardTitle">Chờ mua 2</div>
       <div class="choGrid" id="choMua2"><div class="empty">chưa có dữ liệu Chờ mua 2</div></div>
     </section>
-  </aside>
-  <aside class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu mạnh">
-    <div class="boardTitle">Top 60 cổ phiếu mạnh</div>
-    <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
+    <section class="boardWrap" id="heatmapWrap" aria-label="Top 60 cổ phiếu mạnh">
+      <div class="boardTitle">Top 60 cổ phiếu mạnh</div>
+      <div id="heatmap"><div class="empty">chưa có dữ liệu Top 60</div></div>
+    </section>
   </aside>
 </div>
 <div id="coreLayout">
@@ -378,6 +469,7 @@ function renderChoMua() {
       board.appendChild(btn);
     });
   });
+  updateBoardTabCounts();
 }
 // Top 60 board (right column): rank 1-10 magenta, 11-30 bright
 // green, 31-60 red; click a cell to load that ticker on the chart.
@@ -386,6 +478,7 @@ function renderHeatmap() {
   if (!board) return;
   if (!Array.isArray(heatmapData) || !heatmapData.length) {
     board.innerHTML = '<div class="empty">chưa có dữ liệu Top 60</div>';
+    updateBoardTabCounts();
     return;
   }
   board.innerHTML = "";
@@ -412,6 +505,7 @@ function renderHeatmap() {
     btn.addEventListener("click", () => { load(cell.s, false); });
     board.appendChild(btn);
   });
+  updateBoardTabCounts();
 }
 // Pane height fractions [Price, Short, Long, Momentum, Volume];
 // drag dividers to resize, persisted in localStorage, dblclick resets.
@@ -1504,9 +1598,10 @@ function resize() {
   if (activeSheet === "core") { resizeCore(); return; }
   if (activeSheet === "sector") { resizeSectors(); return; }
   const headerH = document.querySelector("header").offsetHeight;
-  const fundEl = document.getElementById("fundWrap");
-  const fundH = window.innerWidth > 900 && fundEl ? fundEl.offsetHeight : 0;
-  const h = Math.max(380, window.innerHeight - headerH - fundH);
+  const layoutEl = document.getElementById("layout");
+  if (layoutEl) layoutEl.style.height =
+    Math.max(380, window.innerHeight - headerH) + "px";
+  const h = Math.max(380, window.innerHeight - headerH);
   const w = document.getElementById("chartWrap").clientWidth;
   const dpr = window.devicePixelRatio || 1;
   canvas.style.height = h + "px";
@@ -3154,6 +3249,135 @@ window.addEventListener("keydown", e => {
   }
 });
 window.addEventListener("resize", resize);
+
+
+// ---- 2026-12-21 three-column layout: left fundamentals, center chart,
+// right boards-as-tabs; draggable splitters, collapse/expand, persisted.
+const LAYOUT_KEY = "momentumlab-layout-v1";
+const LAYOUT_DEFAULTS = { fundW: 340, boardsW: 360, fundCollapsed: false,
+  boardsCollapsed: false, board: "top", fundTopH: null };
+let layoutState = Object.assign({}, LAYOUT_DEFAULTS);
+try {
+  const savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY));
+  if (savedLayout && typeof savedLayout === "object")
+    layoutState = Object.assign({}, LAYOUT_DEFAULTS, savedLayout);
+} catch (e) { /* defaults */ }
+function saveLayoutState() {
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layoutState)); }
+  catch (e) { /* session-only */ }
+}
+function updateBoardTabCounts() {
+  const counts = { cho1: Array.isArray(choMua1Data) ? choMua1Data.length : null,
+    cho2: Array.isArray(choMua2Data) ? choMua2Data.length : null,
+    top: Array.isArray(heatmapData) ? Math.min(60, heatmapData.length) : null };
+  const names = { cho1: "Chờ mua 1", cho2: "Chờ mua 2", top: "Top 60" };
+  document.querySelectorAll("#boardTabs button").forEach(btn => {
+    const n = counts[btn.dataset.board];
+    btn.textContent = names[btn.dataset.board] +
+      (n != null ? " (" + n + ")" : "");
+  });
+}
+function applyLayoutState() {
+  const layoutEl = document.getElementById("layout");
+  layoutEl.style.setProperty("--fundW", layoutState.fundW + "px");
+  layoutEl.style.setProperty("--boardsW", layoutState.boardsW + "px");
+  document.getElementById("fundCol").classList
+    .toggle("collapsed", !!layoutState.fundCollapsed);
+  document.getElementById("boardsCol").classList
+    .toggle("collapsed", !!layoutState.boardsCollapsed);
+  document.getElementById("fundCollapse").textContent =
+    layoutState.fundCollapsed ? "›" : "‹";
+  document.getElementById("boardsCollapse").textContent =
+    layoutState.boardsCollapsed ? "‹" : "›";
+  const boardIds = { cho1: "boardCho1", cho2: "boardCho2", top: "heatmapWrap" };
+  if (!boardIds[layoutState.board]) layoutState.board = "top";
+  Object.entries(boardIds).forEach(([k, id]) =>
+    document.getElementById(id).classList
+      .toggle("boardActive", k === layoutState.board));
+  document.querySelectorAll("#boardTabs button").forEach(btn =>
+    btn.classList.toggle("active", btn.dataset.board === layoutState.board));
+  const ibd = document.getElementById("ibdBox");
+  if (layoutState.fundTopH) {
+    ibd.style.flex = "0 0 " + layoutState.fundTopH + "px";
+    ibd.style.height = layoutState.fundTopH + "px";
+  } else { ibd.style.flex = ""; ibd.style.height = ""; }
+  updateBoardTabCounts();
+}
+function initLayoutControls() {
+  applyLayoutState();
+  document.querySelectorAll("#boardTabs button").forEach(btn =>
+    btn.addEventListener("click", () => {
+      layoutState.board = btn.dataset.board;
+      saveLayoutState(); applyLayoutState();
+    }));
+  document.getElementById("fundCollapse").addEventListener("click", () => {
+    layoutState.fundCollapsed = !layoutState.fundCollapsed;
+    saveLayoutState(); applyLayoutState(); resize();
+  });
+  document.getElementById("boardsCollapse").addEventListener("click", () => {
+    layoutState.boardsCollapsed = !layoutState.boardsCollapsed;
+    saveLayoutState(); applyLayoutState(); resize();
+  });
+  const dragV = (el, get, set, dir) => {
+    el.addEventListener("pointerdown", e => {
+      if (window.innerWidth <= 900) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("dragging");
+      const x0 = e.clientX, w0 = get();
+      const move = ev => {
+        set(Math.round(Math.max(230, Math.min(600, w0 + dir * (ev.clientX - x0)))));
+        applyLayoutState(); resize();
+      };
+      const up = () => {
+        el.classList.remove("dragging");
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        saveLayoutState(); resize();
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+    });
+  };
+  dragV(document.getElementById("splitLeft"),
+    () => layoutState.fundW, w => { layoutState.fundW = w; }, 1);
+  dragV(document.getElementById("splitRight"),
+    () => layoutState.boardsW, w => { layoutState.boardsW = w; }, -1);
+  document.getElementById("splitLeft").addEventListener("dblclick", () => {
+    layoutState.fundW = LAYOUT_DEFAULTS.fundW;
+    saveLayoutState(); applyLayoutState(); resize();
+  });
+  document.getElementById("splitRight").addEventListener("dblclick", () => {
+    layoutState.boardsW = LAYOUT_DEFAULTS.boardsW;
+    saveLayoutState(); applyLayoutState(); resize();
+  });
+  const hEl = document.getElementById("fundHSplit");
+  hEl.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    hEl.setPointerCapture(e.pointerId);
+    hEl.classList.add("dragging");
+    const ibd = document.getElementById("ibdBox");
+    const y0 = e.clientY, h0 = ibd.offsetHeight;
+    const move = ev => {
+      layoutState.fundTopH =
+        Math.round(Math.max(110, Math.min(900, h0 + ev.clientY - y0)));
+      applyLayoutState();
+    };
+    const up = () => {
+      hEl.classList.remove("dragging");
+      hEl.removeEventListener("pointermove", move);
+      hEl.removeEventListener("pointerup", up);
+      saveLayoutState();
+    };
+    hEl.addEventListener("pointermove", move);
+    hEl.addEventListener("pointerup", up);
+  });
+  hEl.addEventListener("dblclick", () => {
+    layoutState.fundTopH = null;
+    saveLayoutState(); applyLayoutState();
+  });
+}
+initLayoutControls();
 
 const startSymbol = (new URLSearchParams(location.search).get("symbol") || "GVR")
   .toUpperCase();
