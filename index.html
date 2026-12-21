@@ -477,6 +477,31 @@
   .fundBlockTitle { white-space: normal; overflow-wrap: anywhere;
     line-height: 1.25; }
   #fundWrap { width: 100%; max-width: 100%; overflow-x: hidden; }
+
+  /* 2026-12-21 v6: annual+ratings row was too short for 11 rating
+     rows (Shares cut, Funds hidden). Give it more fr share, take
+     from stats/top-group/quarterly, slightly smaller rating text. */
+  @media (min-width: 901px) {
+    #ibdBox { flex: 2.85 1 0; padding: 7px 10px;
+      grid-template-rows: minmax(252px, 1.5fr) auto minmax(0, 0.92fr)
+        auto minmax(0, 0.78fr) auto; }
+    #ibdBox .ratingItem { font-size: 12.5px; padding: 1px 0;
+      line-height: 1.25; }
+    .annualWrap table { font-size: 12.5px; }
+    #ibdBox .ibdGrid td { padding: 2px; }
+    .fundBlockTitle { margin-top: 5px; padding-top: 3px; }
+    .fundStats .ratingItem { font-size: 12px; padding: 1px 0;
+      line-height: 1.25; }
+    .topGroupRow { font-size: 12px; padding: 1px 0; }
+    #ibdBox .ibdNote { margin-top: 4px; }
+    #fundWrap { flex: 0.7 1 0; padding: 5px 8px; }
+    .qWrap table { font-size: 12.5px; }
+    #fundWrap .fundPanel td { padding: 2.5px 3px; }
+    #fundWrap .fundPanel th { padding: 2px 3px; font-size: 12px; }
+  }
+  #ibdBox .ratingItem .v.wrap { white-space: normal; text-align: right;
+    font-size: 11px; line-height: 1.15; max-width: 58%;
+    overflow-wrap: anywhere; }
 </style>
 
 </head>
@@ -1606,8 +1631,8 @@ function renderFundamentals() {
     item("% from 52w High", pctFromHi != null
       ? fmtNum(pctFromHi, 1) + "%" : "—"),
     item("U/D Vol Ratio (50)", udRatio != null ? fmtNum(udRatio, 2) : "—"),
-    item("Avg Vol 20 / 50", avgVol(20) != null
-      ? fmtNum(avgVol(20) / 1e6, 2) + " / " + fmtNum(avgVol(50) / 1e6, 2) + " tr"
+    item("Avg Vol 20/50", avgVol(20) != null
+      ? fmtNum(avgVol(20) / 1e6, 1) + "/" + fmtNum(avgVol(50) / 1e6, 1) + "tr"
       : "—"),
     item("GTGD TB20", avgGtgd20 != null ? fmtNum(avgGtgd20, 1) + " tỷ" : "—"),
     item("EPS TTM", entry.eps_ttm != null ? fmtNum(entry.eps_ttm) + "đ" : "—"),
@@ -1623,7 +1648,9 @@ function renderFundamentals() {
       latestAnnual ? fmtNum(latestAnnual[2]) + " tỷ" : "—"),
     item("Income " + (latestAnnual ? latestAnnual[0] : ""),
       latestAnnual ? fmtNum(latestAnnual[3]) + " tỷ" : "—"),
-    item("Group", escHtml(entry.group || "—")),
+    '<div class="ratingItem"><span class="k">Group</span>' +
+      '<span class="v wrap" title="' + escHtml(entry.group || "—") + '">' +
+      escHtml(entry.group || "—") + "</span></div>",
   ].join("");
   // Top RS in Group (same ICB group, RS Long from snapshot/fallback).
   const rsMap = rsLongMap();
@@ -1681,8 +1708,12 @@ function renderFundamentals() {
     '<section class="fundPanel"><div class="fundTitle">' + symbol +
     " · 4 quý gần nhất" +
     ' <span class="dim">so với cùng kỳ năm trước · tỷ đồng</span></div>' +
-    "<div class=\"qWrap\"><table><tr><th>Quarterly</th><th>EPS</th><th>%Chg</th><th>" +
-    salesLabel + "</th><th>%Chg</th><th>Income %Chg</th></tr>" +
+    "<div class=\"qWrap\"><table><colgroup><col style=\"width:19%\">" +
+    "<col style=\"width:15%\"><col style=\"width:14%\">" +
+    "<col style=\"width:20%\"><col style=\"width:14%\">" +
+    "<col style=\"width:18%\"></colgroup>" +
+    "<tr><th>Quarterly</th><th>EPS</th><th>%Chg</th><th>" +
+    salesLabel + "</th><th>%Chg</th><th>Inc %Chg</th></tr>" +
     (qRows || '<tr><td colspan="6" class="na">chưa có dữ liệu quý</td></tr>') +
     "</table></div>" +
     '<div class="fundNote">Sales/Income tỷ đồng · Income = LNST công ty mẹ · ' +
