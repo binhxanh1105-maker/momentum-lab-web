@@ -1012,8 +1012,29 @@ const REFRESH_MS = 5 * 60 * 1000;
 // from 2013-01-02; VNDirect has no data before 2013-01-02).
 const HISTORY_FROM = 631152000; // 1990-01-01 UTC
 
+// All update-time labels are Vietnam time (Asia/Ho_Chi_Minh), whatever
+// timezone the viewer's machine is in: the fallback scan previously
+// formatted with the viewer's timezone, so a UTC browser showed 02:12
+// at 09:12 Vietnam time (2026-12-29). Snapshot updated_at carries
+// +07:00 and is parsed as an instant, never double-shifted; a naive
+// timestamp (no offset) is read as Vietnam time.
+function fmtTimeICT(value, withSeconds) {
+  let d;
+  if (value instanceof Date) d = value;
+  else if (typeof value === "number") d = new Date(value);
+  else if (typeof value === "string") {
+    const s = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value.trim())
+      ? value.trim() : value.trim() + "+07:00";
+    d = new Date(s);
+  } else return "";
+  if (isNaN(d.getTime())) return "";
+  const opts = { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit",
+    minute: "2-digit", hourCycle: "h23" };
+  if (withSeconds) opts.second = "2-digit";
+  return new Intl.DateTimeFormat("en-GB", opts).format(d);
+}
 function clockNow() {
-  return new Date().toLocaleTimeString("vi-VN", { hour12: false });
+  return fmtTimeICT(new Date(), true);
 }
 
 // Board snapshot (data/rs-latest.json): Chờ mua 1, Chờ mua 2, Top 60
@@ -1032,8 +1053,11 @@ function renderBoardDataTime(d) {
   }
   let timeTxt = "";
   if (typeof d.updated_at === "string") {
-    const m = d.updated_at.match(/T(\d{2}:\d{2})/);
-    if (m) timeTxt = m[1];
+    timeTxt = fmtTimeICT(d.updated_at, false);
+    if (!timeTxt) {
+      const m = d.updated_at.match(/T(\d{2}:\d{2})/);
+      if (m) timeTxt = m[1];
+    }
   }
   el.textContent = "Dữ liệu bảng: " + (dateTxt || "—") +
     (timeTxt ? " · cập nhật " + timeTxt : "");
@@ -1145,8 +1169,7 @@ function applyRsFallbackCache() {
     renderChoMua();
   }
   renderFundamentals();
-  const timeTxt = new Date(rsFallbackCache.computedAt)
-    .toLocaleTimeString("vi-VN", { hour12: false });
+  const timeTxt = fmtTimeICT(rsFallbackCache.computedAt, true);
   const boardEl = document.getElementById("boardDataTime");
   if (boardEl) {
     boardEl.textContent = "Dữ liệu bảng: " + lastDate.slice(8, 10) + "/" +
@@ -4110,8 +4133,7 @@ function sfCompute() {
 }
 function sfRenderMeta(rf) {
   const d = sfData;
-  const when = d.fetchedAt.toLocaleTimeString("vi-VN",
-    { hour: "2-digit", minute: "2-digit" });
+  const when = fmtTimeICT(d.fetchedAt, false);
   sfEl("sfMeta").innerHTML =
     "Universe: <b>toàn thị trường</b>, mã 3 ký tự, GTGD trung bình " +
     "20 phiên ≥ 1 tỷ, giá ≥ 5, đủ " + sfPeriod.sessions +
