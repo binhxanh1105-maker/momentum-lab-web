@@ -351,10 +351,10 @@
   /* 2026-12-21 v3: stock tab fits viewport exactly on desktop;
      left panel content stretches full height; boards scroll internally. */
   @media (min-width: 901px) {
-    body:not(.coreSheet):not(.sectorSheet) { height: 100dvh; overflow: hidden;
+    body:not(.coreSheet):not(.sectorSheet):not(.sharpeSheet) { height: 100dvh; overflow: hidden;
       display: flex; flex-direction: column; }
-    body:not(.coreSheet):not(.sectorSheet) header { flex: 0 0 auto; }
-    body:not(.coreSheet):not(.sectorSheet) #layout { flex: 1 1 auto;
+    body:not(.coreSheet):not(.sectorSheet):not(.sharpeSheet) header { flex: 0 0 auto; }
+    body:not(.coreSheet):not(.sectorSheet):not(.sharpeSheet) #layout { flex: 1 1 auto;
       min-height: 0; height: auto !important; overflow: hidden; }
     #fundCol, #boardsCol, #stockCol { min-height: 0; height: 100%; }
     #chartWrap { flex: 1 1 auto; min-height: 0; height: 100%; }
@@ -502,6 +502,76 @@
   #ibdBox .ratingItem .v.wrap { white-space: normal; text-align: right;
     font-size: 11px; line-height: 1.15; max-width: 58%;
     overflow-wrap: anywhere; }
+
+  /* ---- Sharpe & Frontier sheet (2026-12-29) ---- */
+  #sharpeLayout { display: none; }
+  body.sharpeSheet #layout, body.sharpeSheet #coreLayout,
+  body.sharpeSheet #sectorLayout { display: none; }
+  body.sharpeSheet #sharpeLayout { display: block; }
+  body.sharpeSheet #symbol, body.sharpeSheet #go,
+  body.sharpeSheet #ranges { display: none; }
+  #sharpeLayout { padding: 8px 10px 24px; max-width: 1920px;
+    margin: 0 auto; }
+  #sfControls { display: flex; flex-wrap: wrap; align-items: center;
+    gap: 6px 14px; padding: 8px 10px; background: #0a0a0a;
+    border: 1px solid #333; border-radius: 6px; font-size: 13.5px; }
+  #sfControls .sfGroup { display: flex; align-items: center; gap: 4px; }
+  #sfControls .sfLbl { color: #bbb; }
+  #sfControls input[type="number"] { width: 64px; padding: 5px 6px;
+    background: #111; color: #fff; border: 1px solid #555;
+    border-radius: 4px; font-size: 14px; }
+  #sfSearch { width: 130px; padding: 5px 7px; background: #111;
+    color: #fff; border: 1px solid #555; border-radius: 4px;
+    font-size: 14px; text-transform: uppercase; }
+  #sfStatus { color: #7fd4ff; font-size: 13px; }
+  #sfStatus.error { color: #ff6060; }
+  #sfMeta { font-size: 12.5px; color: #ccc; line-height: 1.55;
+    padding: 7px 2px 2px; }
+  #sfMeta b { color: #fff; }
+  .sfTitle { font-size: 16px; font-weight: 700; color: #fff;
+    margin: 14px 0 6px; }
+  .sfTitle .dim { color: #999; font-weight: 400; font-size: 12.5px; }
+  .sfGrid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sfCard { background: #050505; border: 1px solid #333;
+    border-radius: 6px; padding: 6px 8px; min-width: 0; }
+  .sfCard h3 { margin: 2px 0 4px; font-size: 13.5px; color: #fff; }
+  .sfCard canvas { width: 100%; height: 300px; cursor: default; }
+  #sfFrontier { height: 420px; }
+  #sfTableWrap { overflow: auto; max-height: 580px;
+    border: 1px solid #333; border-radius: 6px; }
+  #sfTable { width: 100%; border-collapse: collapse; font-size: 13px;
+    font-variant-numeric: tabular-nums; background: #050505; }
+  #sfTable th { position: sticky; top: 0; background: #161616;
+    color: #bbb; font-weight: 700; text-align: right;
+    padding: 6px 8px; border-bottom: 1px solid #444;
+    white-space: nowrap; z-index: 1; }
+  #sfTable td { text-align: right; padding: 4px 8px;
+    border-bottom: 1px solid #1c1c1c; white-space: nowrap; }
+  #sfTable th:nth-child(2), #sfTable td:nth-child(2) { text-align: left; }
+  #sfTable tr.sel td { background: #0d2b16; }
+  #sfTable .sym { font-weight: 700; color: #7fd4ff; cursor: pointer; }
+  #sfTable .sym:hover { text-decoration: underline; }
+  #sfTable .pos { color: #00e600; }
+  #sfTable .neg { color: #ff4040; }
+  #sfLegend { display: flex; flex-wrap: wrap; gap: 4px 12px;
+    font-size: 12.5px; padding: 2px 0 4px; }
+  #sfLegend .sw { display: inline-block; width: 14px; height: 4px;
+    border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .sfFrontGrid { display: grid; grid-template-columns: 1.5fr 1fr;
+    gap: 10px; align-items: start; }
+  .sfMini { width: 100%; border-collapse: collapse; font-size: 13px;
+    font-variant-numeric: tabular-nums; }
+  .sfMini th { color: #bbb; text-align: right; padding: 4px 6px;
+    border-bottom: 1px solid #444; white-space: nowrap; }
+  .sfMini td { text-align: right; padding: 3.5px 6px;
+    border-bottom: 1px solid #1c1c1c; white-space: nowrap; }
+  .sfMini th:first-child, .sfMini td:first-child { text-align: left;
+    font-weight: 700; }
+  #sfNote { font-size: 12.5px; color: #999; line-height: 1.6;
+    margin-top: 12px; }
+  @media (max-width: 1100px) {
+    .sfGrid2, .sfFrontGrid { grid-template-columns: 1fr; }
+  }
 </style>
 
 </head>
@@ -511,6 +581,7 @@
     <button id="sheetStock" type="button" class="active">Cổ phiếu</button>
     <button id="sheetCore" type="button">Lõi thị trường</button>
     <button id="sheetSector" type="button">Ngành</button>
+    <button id="sheetSharpe" type="button">Sharpe &amp; Frontier</button>
   </span>
   <input id="symbol" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Mã cổ phiếu">
   <button id="go" type="button">Xem</button>
@@ -583,6 +654,77 @@
     </aside>
   </div>
 </div>
+
+<div id="sharpeLayout">
+  <div id="sfControls">
+    <span class="sfGroup"><span class="sfLbl">Khoảng:</span>
+      <button type="button" class="sfYears" data-years="1">1 năm</button>
+      <button type="button" class="sfYears" data-years="2">2 năm</button>
+      <button type="button" class="sfYears active" data-years="3">3 năm</button>
+      <button type="button" class="sfYears" data-years="5">5 năm</button>
+    </span>
+    <span class="sfGroup"><span class="sfLbl">Lãi suất phi rủi ro (%/năm, giả định chỉnh được):</span>
+      <input id="sfRf" type="number" value="4.0" step="0.1" min="0" max="20">
+    </span>
+    <span class="sfGroup"><span class="sfLbl">Tỷ trọng tối đa/mã (%):</span>
+      <input id="sfCap" type="number" value="30" step="5" min="5" max="100">
+    </span>
+    <span class="sfGroup"><span class="sfLbl">Tìm mã:</span>
+      <input id="sfSearch" type="text" placeholder="VD: FPT" maxlength="12">
+    </span>
+    <button id="sfReload" type="button" title="Quét lại toàn thị trường từ VNDirect">Tải lại dữ liệu</button>
+    <span id="sfStatus"></span>
+  </div>
+  <div id="sfMeta">Bấm tab này lần đầu sẽ quét toàn thị trường từ VNDirect
+    (mã 3 ký tự, GTGD trung bình 20 phiên ≥ 1 tỷ, giá ≥ 5) rồi tính
+    Sharpe; các lần sau dùng dữ liệu đã tải trong phiên, không quét lại
+    mỗi 5 phút.</div>
+
+  <div class="sfTitle">1 · Sharpe Ratio Dashboard
+    <span class="dim">— mã nào xứng đáng với rủi ro của nó? Tick chọn
+    2–12 mã cho danh mục ở phần 2, bấm tên mã để xem chart</span></div>
+  <div id="sfTableWrap"><table id="sfTable">
+    <thead><tr><th>Chọn</th><th>Mã</th><th>Return/năm</th><th>Vol/năm</th>
+      <th>Sharpe</th><th>Sortino</th><th>Max drawdown</th><th>Calmar</th>
+      <th>Hạng return</th><th>Hạng Sharpe</th><th>GTGD TB20 (tỷ)</th>
+      <th>Giá</th></tr></thead>
+    <tbody id="sfTableBody"><tr><td colspan="12"
+      style="text-align:center;color:#999;padding:18px">
+      chưa có dữ liệu — đang chờ quét toàn thị trường</td></tr></tbody>
+  </table></div>
+  <div class="sfGrid2" style="margin-top:10px">
+    <div class="sfCard"><h3>Rủi ro – lợi nhuận (50 mã Sharpe cao nhất,
+      nhãn 10 mã đầu)</h3><canvas id="sfRisk"></canvas></div>
+    <div class="sfCard"><h3>Sharpe xếp hạng (20 mã đầu)</h3>
+      <canvas id="sfBar"></canvas></div>
+    <div class="sfCard"><h3>Tăng trưởng của 1 đồng (mã đã chọn)</h3>
+      <div id="sfLegend"></div><canvas id="sfEquity"></canvas></div>
+    <div class="sfCard"><h3>Drawdown từ đỉnh (mã đã chọn)</h3>
+      <canvas id="sfDD"></canvas></div>
+  </div>
+
+  <div class="sfTitle">2 · Efficient Frontier Optimizer
+    <span class="dim">— trộn các mã đã chọn theo tỷ trọng nào?
+    20.000 danh mục ngẫu nhiên + tối ưu</span></div>
+  <div id="sfBasketInfo" style="font-size:13px;color:#ccc"></div>
+  <div class="sfFrontGrid" style="margin-top:6px">
+    <div class="sfCard"><h3>Đám mây danh mục (màu theo Sharpe),
+      đường frontier, ★ Max Sharpe, ◆ Min volatility, ○ từng mã</h3>
+      <canvas id="sfFrontier"></canvas></div>
+    <div>
+      <div class="sfCard"><h3>So sánh danh mục</h3>
+        <table class="sfMini"><thead><tr><th>Danh mục</th>
+          <th>Return/năm*</th><th>Vol/năm</th><th>Sharpe</th></tr></thead>
+          <tbody id="sfCompare"></tbody></table></div>
+      <div class="sfCard" style="margin-top:10px"><h3>Tỷ trọng (%)</h3>
+        <table class="sfMini"><thead><tr><th>Mã</th><th>Max Sharpe</th>
+          <th>Min vol</th><th>Chia đều</th></tr></thead>
+          <tbody id="sfWeights"></tbody></table></div>
+    </div>
+  </div>
+  <div id="sfNote"></div>
+</div>
+
 
 <script>
 "use strict";
@@ -1929,6 +2071,10 @@ function applyRange(n) {
 function resize() {
   if (activeSheet === "core") { resizeCore(); return; }
   if (activeSheet === "sector") { resizeSectors(); return; }
+  if (activeSheet === "sharpe") {
+    if (sfData) { sfRenderCharts(); sfRenderFrontier(); }
+    return;
+  }
   const headerH = document.querySelector("header").offsetHeight;
   const layoutEl = document.getElementById("layout");
   const h = window.innerWidth > 900 && layoutEl && layoutEl.clientHeight
@@ -2962,12 +3108,15 @@ function setSheet(sheet) {
   activeSheet = sheet;
   document.body.classList.toggle("coreSheet", sheet === "core");
   document.body.classList.toggle("sectorSheet", sheet === "sector");
+  document.body.classList.toggle("sharpeSheet", sheet === "sharpe");
   document.getElementById("sheetSector").classList
     .toggle("active", sheet === "sector");
   document.getElementById("sheetStock").classList
     .toggle("active", sheet === "stock");
   document.getElementById("sheetCore").classList
     .toggle("active", sheet === "core");
+  document.getElementById("sheetSharpe").classList
+    .toggle("active", sheet === "sharpe");
   document.querySelectorAll("#ranges button").forEach(btn => {
     btn.classList.toggle("active",
       Number(btn.dataset.bars) ===
@@ -2979,6 +3128,8 @@ function setSheet(sheet) {
   } else if (sheet === "sector") {
     loadSectors();
     resizeSectors();
+  } else if (sheet === "sharpe") {
+    sfOnOpen();
   } else {
     resize();
   }
@@ -2986,6 +3137,7 @@ function setSheet(sheet) {
 document.getElementById("sheetStock").onclick = () => setSheet("stock");
 document.getElementById("sheetCore").onclick = () => setSheet("core");
 document.getElementById("sheetSector").onclick = () => setSheet("sector");
+document.getElementById("sheetSharpe").onclick = () => setSheet("sharpe");
 function setCoreSymbol(name, code) {
   if (coreSymbol === name && coreBars.length) return;
   coreSymbol = name; coreCode = code; coreBars = []; coreHover = -1;
@@ -3758,6 +3910,658 @@ if (window.ResizeObserver) {
     }
   }).observe(document.getElementById("layout"));
 }
+
+
+// ---- Sharpe & Frontier sheet (2026-12-29, Van + guide Projects 1-2) ----
+// Universe (Van chose 29/12, NOT the 364 Group-1 list): whole market,
+// 3-char tickers (existing whole-market convention; the listed-stock
+// list currently returns only 3-char codes), GTGD average 20 sessions
+// >= 1 ty VND (MA(C*V,20) >= 1,000,000 with C in thousand VND, same
+// convention as Buy A & B), Close >= 5, and enough history for the
+// chosen lookback (252/504/756/1260 sessions). Computed in browser on
+// first tab open: stage 1 short fetch filters liquidity/price, stage 2
+// long fetch (2000 days) only for passers; cached for the session, the
+// 5-minute refresh does NOT restart this scan. Formulas per guide:
+// daily simple returns; Ann return compound CAGR; Ann vol std*sqrt252;
+// Sharpe/Sortino on excess over rf (annual, editable, default 4%);
+// max drawdown incl. starting value 1; Calmar = ann/|maxDD|. Frontier:
+// mu = mean daily*252 (arithmetic), cov = daily cov*252 on aligned
+// common dates, 20,000 capped-Dirichlet random long-only portfolios,
+// pairwise-transfer optimizer for max-Sharpe / min-vol / frontier.
+const SF_PALETTE = ["#00e600", "#7fd4ff", "#ffff00", "#ff40ff", "#ff8020",
+  "#00d5e8", "#c000c0", "#80ff80", "#ff6060", "#6699ff", "#ffd24d",
+  "#40ffb0"];
+let sfData = null;       // {histories, totalCodes, passLiq, failures,
+                         //  dataDate, fetchedAt, fetchSecs}
+let sfLoading = false;
+let sfYears = 3;
+let sfRows = [];         // eligible rows sorted by Sharpe desc
+let sfSelected = new Set();
+let sfManualBasket = false;
+let sfPeriod = null;     // {start, end, sessions}
+
+function sfEl(id) { return document.getElementById(id); }
+function sfSetStatus(msg, isError) {
+  const el = sfEl("sfStatus");
+  el.textContent = msg || "";
+  el.className = isError ? "error" : "";
+}
+function sfParams() {
+  let rf = parseFloat(sfEl("sfRf").value);
+  if (!isFinite(rf)) rf = 4.0;
+  rf = Math.max(0, Math.min(20, rf)) / 100;
+  let cap = parseFloat(sfEl("sfCap").value);
+  if (!isFinite(cap)) cap = 30;
+  cap = Math.max(5, Math.min(100, cap)) / 100;
+  return { rf, cap, sessions: sfYears * 252 };
+}
+function sfFmtPct(v, digits) {
+  if (v == null || !isFinite(v)) return "—";
+  return (v * 100).toLocaleString("vi-VN",
+    { minimumFractionDigits: digits == null ? 1 : digits,
+      maximumFractionDigits: digits == null ? 1 : digits }) + "%";
+}
+function sfFmtNum(v, digits) {
+  if (v == null || !isFinite(v)) return "—";
+  return v.toLocaleString("vi-VN",
+    { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+function sfGtgd20(closes, volumes) {
+  const n = closes.length;
+  if (n < 20) return null;
+  let s = 0;
+  for (let i = n - 20; i < n; i++) s += closes[i] * volumes[i];
+  return s / 20;  // >= 1,000,000 <=> >= 1 ty VND (C in thousand VND)
+}
+async function sfFetchStage(codes, days, label) {
+  const toSec = Math.floor(Date.now() / 1000) + 86400;
+  const fromSec = toSec - days * 86400;
+  const out = new Map();
+  let failures = 0, next = 0, done = 0;
+  async function worker() {
+    while (next < codes.length) {
+      const code = codes[next++];
+      try { out.set(code, await fetchTickerBars(code, fromSec, toSec)); }
+      catch (e) { failures++; }
+      done++;
+      if (done % 100 === 0 || done === codes.length) {
+        sfSetStatus(label + " " + done + "/" + codes.length + " mã...");
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 12 }, worker));
+  return { out, failures };
+}
+async function sfLoad(force) {
+  if (sfLoading) return;
+  if (sfData && !force) { sfCompute(); return; }
+  sfLoading = true;
+  const t0 = Date.now();
+  try {
+    sfSetStatus("Đang lấy danh sách mã toàn thị trường...");
+    const all = await fetchAllCodes();
+    const codes = all.filter(c => c.length === 3);
+    const stage1 = await sfFetchStage(codes, 120,
+      "Lọc thanh khoản/giá:");
+    const passers = [];
+    for (const [code, s] of stage1.out) {
+      const n = s.closes.length;
+      if (n < 20 || s.closes[n - 1] < 5) continue;
+      const g = sfGtgd20(s.closes, s.volumes);
+      if (g !== null && g >= 1000000) passers.push(code);
+    }
+    const stage2 = await sfFetchStage(passers.sort(), 2000,
+      "Tải lịch sử 5 năm cho mã đạt lọc:");
+    const histories = stage2.out;
+    let dataDate = "";
+    for (const s of histories.values()) {
+      const d = s.dates[s.dates.length - 1];
+      if (d > dataDate) dataDate = d;
+    }
+    sfData = { histories, totalCodes: codes.length,
+      passLiq: passers.length,
+      failures: stage1.failures + stage2.failures,
+      dataDate, fetchedAt: new Date(),
+      fetchSecs: Math.round((Date.now() - t0) / 1000) };
+    sfManualBasket = false;
+    sfSetStatus("");
+    sfCompute();
+  } catch (e) {
+    sfSetStatus("Lỗi tải dữ liệu Sharpe: " + e.message +
+      " — bấm Tải lại dữ liệu để thử lại.", true);
+  } finally {
+    sfLoading = false;
+  }
+}
+function sfMetrics(closes, sessions, rf) {
+  const n = closes.length;
+  if (n < sessions + 1) return null;
+  const px = closes.slice(n - sessions - 1);
+  const r = new Array(sessions);
+  for (let i = 0; i < sessions; i++) {
+    if (!(px[i] > 0) || !(px[i + 1] > 0)) return null;
+    r[i] = px[i + 1] / px[i] - 1;
+  }
+  let prod = 1, sum = 0;
+  for (const x of r) { prod *= 1 + x; sum += x; }
+  const mean = sum / sessions;
+  const annRet = Math.pow(prod, 252 / sessions) - 1;
+  let varSum = 0, downSum = 0;
+  const rfD = rf / 252;
+  for (const x of r) {
+    varSum += (x - mean) * (x - mean);
+    const ex = x - rfD;
+    if (ex < 0) downSum += ex * ex;
+  }
+  const std = Math.sqrt(varSum / (sessions - 1));
+  const annVol = std * Math.sqrt(252);
+  const exMean = mean - rfD;
+  const sharpe = std > 0 ? exMean / std * Math.sqrt(252) : null;
+  const downside = Math.sqrt(downSum / sessions);
+  const sortino = downside > 0
+    ? exMean / downside * Math.sqrt(252) : null;
+  let eq = 1, peak = 1, maxDD = 0;
+  const equity = [1], dd = [0];
+  for (const x of r) {
+    eq *= 1 + x;
+    if (eq > peak) peak = eq;
+    const d = eq / peak - 1;
+    if (d < maxDD) maxDD = d;
+    equity.push(eq); dd.push(d);
+  }
+  const calmar = maxDD < 0 ? annRet / Math.abs(maxDD) : null;
+  return { annRet, annVol, sharpe, sortino, maxDD, calmar,
+    returns: r, equity, dd };
+}
+function sfCompute() {
+  if (!sfData) return;
+  const { rf, sessions } = sfParams();
+  const rows = [];
+  let startDate = "", endDate = "";
+  for (const [code, s] of sfData.histories) {
+    const n = s.closes.length;
+    if (n < sessions + 1 || s.closes[n - 1] < 5) continue;
+    const g = sfGtgd20(s.closes, s.volumes);
+    if (g === null || g < 1000000) continue;
+    const m = sfMetrics(s.closes, sessions, rf);
+    if (!m || m.sharpe === null) continue;
+    rows.push(Object.assign({ code, gtgdTy: g / 1e6,
+      close: s.closes[n - 1], lastDate: s.dates[n - 1] }, m));
+    const sd = s.dates[n - 1 - sessions];
+    if (!startDate || sd < startDate) startDate = sd;
+    if (s.dates[n - 1] > endDate) endDate = s.dates[n - 1];
+  }
+  const byReturn = rows.slice().sort((a, b) => b.annRet - a.annRet);
+  byReturn.forEach((row, i) => { row.returnRank = i + 1; });
+  rows.sort((a, b) => b.sharpe - a.sharpe);
+  rows.forEach((row, i) => { row.sharpeRank = i + 1; });
+  sfRows = rows;
+  sfPeriod = { start: startDate, end: endDate, sessions };
+  const eligible = new Set(rows.map(r => r.code));
+  sfSelected = new Set([...sfSelected].filter(c => eligible.has(c)));
+  if (!sfManualBasket || sfSelected.size < 2) {
+    sfSelected = new Set(rows.slice(0, 10).map(r => r.code));
+    sfManualBasket = false;
+  }
+  sfRenderMeta(rf);
+  sfRenderTable();
+  sfRenderCharts();
+  sfRenderFrontier();
+}
+function sfRenderMeta(rf) {
+  const d = sfData;
+  const when = d.fetchedAt.toLocaleTimeString("vi-VN",
+    { hour: "2-digit", minute: "2-digit" });
+  sfEl("sfMeta").innerHTML =
+    "Universe: <b>toàn thị trường</b>, mã 3 ký tự, GTGD trung bình " +
+    "20 phiên ≥ 1 tỷ, giá ≥ 5, đủ " + sfPeriod.sessions +
+    " phiên lịch sử. Đủ điều kiện: <b>" + sfRows.length + "</b>/" +
+    d.totalCodes + " mã (đạt lọc thanh khoản/giá: " + d.passLiq +
+    "; lỗi tải loại ra: " + d.failures + "). Kỳ tính: <b>" +
+    sfPeriod.start + " → " + sfPeriod.end + "</b> (" + sfYears +
+    " năm, " + sfPeriod.sessions + " phiên), lãi suất phi rủi ro " +
+    sfFmtPct(rf) + "/năm (giả định chỉnh được ở trên). Dữ liệu giá " +
+    "điều chỉnh VNDirect tới " + d.dataDate + ", quét lúc " + when +
+    " (" + d.fetchSecs + " giây), không tự quét lại mỗi 5 phút — " +
+    "bấm Tải lại dữ liệu để cập nhật. Sai số chuẩn của Sharpe xấp xỉ " +
+    "1/√số năm ≈ " + sfFmtNum(1 / Math.sqrt(sfYears), 2) +
+    ", nên chênh lệch nhỏ hơn mức đó chưa nói lên điều gì.";
+}
+function sfRenderTable() {
+  const q = sfEl("sfSearch").value.trim().toUpperCase();
+  const shown = (q ? sfRows.filter(r => r.code.includes(q))
+    : sfRows).slice(0, 100);
+  const body = sfEl("sfTableBody");
+  if (!shown.length) {
+    body.innerHTML = '<tr><td colspan="12" style="text-align:center;' +
+      'color:#999;padding:18px">không có mã đủ điều kiện khớp tìm kiếm' +
+      "</td></tr>";
+    return;
+  }
+  body.innerHTML = shown.map(r => {
+    const sel = sfSelected.has(r.code);
+    return '<tr class="' + (sel ? "sel" : "") + '">' +
+      '<td style="text-align:center"><input type="checkbox" ' +
+      'class="sfPick" data-code="' + r.code + '"' +
+      (sel ? " checked" : "") + "></td>" +
+      '<td><span class="sym" data-code="' + r.code + '">' + r.code +
+      "</span></td>" +
+      '<td class="' + (r.annRet >= 0 ? "pos" : "neg") + '">' +
+      sfFmtPct(r.annRet) + "</td>" +
+      "<td>" + sfFmtPct(r.annVol) + "</td>" +
+      "<td><b>" + sfFmtNum(r.sharpe, 2) + "</b></td>" +
+      "<td>" + sfFmtNum(r.sortino, 2) + "</td>" +
+      '<td class="neg">' + sfFmtPct(r.maxDD) + "</td>" +
+      "<td>" + sfFmtNum(r.calmar, 2) + "</td>" +
+      "<td>" + r.returnRank + "</td><td>" + r.sharpeRank + "</td>" +
+      "<td>" + sfFmtNum(r.gtgdTy, 2) + "</td>" +
+      "<td>" + sfFmtNum(r.close, 2) + "</td></tr>";
+  }).join("");
+  body.querySelectorAll(".sfPick").forEach(cb => {
+    cb.onchange = () => {
+      const code = cb.dataset.code;
+      if (cb.checked) {
+        if (sfSelected.size >= 12) {
+          cb.checked = false;
+          sfSetStatus("Danh mục tối đa 12 mã — bỏ chọn một mã " +
+            "trước khi thêm " + code + ".", true);
+          return;
+        }
+        sfSelected.add(code);
+      } else {
+        sfSelected.delete(code);
+      }
+      sfManualBasket = true;
+      sfSetStatus("");
+      sfRenderTable();
+      sfRenderCharts();
+      sfRenderFrontier();
+    };
+  });
+  body.querySelectorAll(".sym").forEach(el => {
+    el.onclick = () => { setSheet("stock"); load(el.dataset.code); };
+  });
+}
+function sfCanvas(id) {
+  const cv = sfEl(id);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return null;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = "#000";
+  c.fillRect(0, 0, w, h);
+  return { c, w, h };
+}
+function sfAxes(c, w, h, xMin, xMax, yMin, yMax, xFmt, yFmt) {
+  const L = 52, R = 14, T = 10, B = 30;
+  const pw = w - L - R, ph = h - T - B;
+  const X = v => L + (v - xMin) / (xMax - xMin) * pw;
+  const Y = v => T + (yMax - v) / (yMax - yMin) * ph;
+  c.strokeStyle = "#333"; c.fillStyle = "#999";
+  c.font = "11px Arial"; c.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const xv = xMin + (xMax - xMin) * i / 4;
+    const yv = yMin + (yMax - yMin) * i / 4;
+    c.beginPath(); c.moveTo(X(xv), T); c.lineTo(X(xv), T + ph);
+    c.stroke();
+    c.beginPath(); c.moveTo(L, Y(yv)); c.lineTo(L + pw, Y(yv));
+    c.stroke();
+    c.textAlign = "center"; c.fillText(xFmt(xv), X(xv), h - 12);
+    c.textAlign = "right"; c.fillText(yFmt(yv), L - 5, Y(yv) + 4);
+  }
+  c.textAlign = "left";
+  return { X, Y, L, R, T, B, pw, ph };
+}
+function sfRenderCharts() {
+  if (!sfRows.length) return;
+  // Risk-return scatter, top 50, label top 10.
+  const top50 = sfRows.slice(0, 50);
+  let s = sfCanvas("sfRisk");
+  if (s) {
+    const xs = top50.map(r => r.annVol), ys = top50.map(r => r.annRet);
+    const xMin = Math.min(...xs) * 0.9, xMax = Math.max(...xs) * 1.05;
+    const yMin = Math.min(0, Math.min(...ys)) * 1.1;
+    const yMax = Math.max(...ys) * 1.08;
+    const a = sfAxes(s.c, s.w, s.h, xMin, xMax, yMin, yMax,
+      v => sfFmtPct(v, 0), v => sfFmtPct(v, 0));
+    top50.forEach((r, i) => {
+      s.c.fillStyle = sfSelected.has(r.code) ? "#00e600" : "#7fd4ff";
+      s.c.beginPath();
+      s.c.arc(a.X(r.annVol), a.Y(r.annRet), i < 10 ? 4 : 3, 0, 7);
+      s.c.fill();
+      if (i < 10) {
+        s.c.fillStyle = "#fff"; s.c.font = "bold 11px Arial";
+        s.c.fillText(r.code, a.X(r.annVol) + 6, a.Y(r.annRet) + 4);
+      }
+    });
+    s.c.fillStyle = "#999"; s.c.font = "11px Arial";
+    s.c.fillText("Vol/năm →", s.w - 76, s.h - 12);
+  }
+  // Sharpe bar, top 20 horizontal.
+  const top20 = sfRows.slice(0, 20);
+  s = sfCanvas("sfBar");
+  if (s) {
+    const maxV = Math.max(...top20.map(r => r.sharpe), 0.1);
+    const minV = Math.min(0, ...top20.map(r => r.sharpe));
+    const L = 48, R = 44, T = 6, B = 22;
+    const pw = s.w - L - R, ph = s.h - T - B;
+    const bh = ph / top20.length;
+    const X = v => L + (v - minV) / (maxV - minV) * pw;
+    s.c.strokeStyle = "#555";
+    s.c.beginPath(); s.c.moveTo(X(0), T); s.c.lineTo(X(0), T + ph);
+    s.c.stroke();
+    top20.forEach((r, i) => {
+      const y = T + i * bh;
+      s.c.fillStyle = sfSelected.has(r.code) ? "#00e600" : "#3366ff";
+      s.c.fillRect(Math.min(X(0), X(r.sharpe)), y + 1.5,
+        Math.abs(X(r.sharpe) - X(0)), bh - 3);
+      s.c.fillStyle = "#fff"; s.c.font = "11px Arial";
+      s.c.textAlign = "right";
+      s.c.fillText(r.code, L - 5, y + bh / 2 + 4);
+      s.c.textAlign = "left";
+      s.c.fillText(sfFmtNum(r.sharpe, 2), X(r.sharpe) + 4,
+        y + bh / 2 + 4);
+    });
+  }
+  // Equity + drawdown of selected basket.
+  const basket = sfRows.filter(r => sfSelected.has(r.code));
+  sfEl("sfLegend").innerHTML = basket.map((r, i) =>
+    '<span><span class="sw" style="background:' +
+    SF_PALETTE[i % SF_PALETTE.length] + '"></span>' + r.code +
+    "</span>").join("");
+  const drawLines = (id, key, fmt) => {
+    const cv = sfCanvas(id);
+    if (!cv || !basket.length) return;
+    let lo = Infinity, hi = -Infinity;
+    for (const r of basket) for (const v of r[key]) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (key === "dd") hi = 0;
+    const pad = (hi - lo) * 0.06 || 0.1;
+    const a = sfAxes(cv.c, cv.w, cv.h, 0, sfPeriod.sessions,
+      lo - pad, hi + pad, v => String(Math.round(v)), fmt);
+    basket.forEach((r, i) => {
+      cv.c.strokeStyle = SF_PALETTE[i % SF_PALETTE.length];
+      cv.c.lineWidth = 1.4;
+      cv.c.beginPath();
+      r[key].forEach((v, j) => {
+        if (j === 0) cv.c.moveTo(a.X(j), a.Y(v));
+        else cv.c.lineTo(a.X(j), a.Y(v));
+      });
+      cv.c.stroke();
+    });
+    cv.c.fillStyle = "#999"; cv.c.font = "11px Arial";
+    cv.c.fillText("phiên →", cv.w - 62, cv.h - 12);
+  };
+  drawLines("sfEquity", "equity", v => sfFmtNum(v, 1) + "×");
+  drawLines("sfDD", "dd", v => sfFmtPct(v, 0));
+}
+// ---- Efficient frontier ----
+function sfRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function sfCapWeights(w, cap) {
+  // Iterative clipping + redistribution; result sums to 1, each <= cap
+  // (requires cap * k >= 1).
+  const k = w.length;
+  const out = w.slice();
+  for (let iter = 0; iter < 100; iter++) {
+    let excess = 0;
+    for (let i = 0; i < k; i++) {
+      if (out[i] > cap) { excess += out[i] - cap; out[i] = cap; }
+    }
+    if (excess <= 1e-15) break;
+    let room = 0;
+    for (let i = 0; i < k; i++) if (out[i] < cap) room += cap - out[i];
+    if (room <= 1e-15) break;
+    for (let i = 0; i < k; i++) {
+      if (out[i] < cap) out[i] += excess * (cap - out[i]) / room;
+    }
+  }
+  const sum = out.reduce((a, b) => a + b, 0);
+  return out.map(x => x / sum);
+}
+function sfPortStats(w, mu, cov, rf) {
+  let ret = 0;
+  for (let i = 0; i < w.length; i++) ret += w[i] * mu[i];
+  let variance = 0;
+  for (let i = 0; i < w.length; i++) {
+    for (let j = 0; j < w.length; j++) {
+      variance += w[i] * w[j] * cov[i][j];
+    }
+  }
+  const vol = Math.sqrt(Math.max(variance, 0));
+  return { ret, vol, sharpe: vol > 0 ? (ret - rf) / vol : -Infinity };
+}
+function sfOptimize(objective, starts, cap) {
+  // Pairwise-transfer hill climbing: move delta from j to i, keep sum
+  // and bounds; only accept improvements, so starting from the best
+  // random portfolio guarantees the result is at least as good.
+  let best = null, bestVal = -Infinity;
+  const steps = [0.05, 0.02, 0.01, 0.005, 0.002, 0.001, 0.0005,
+    0.0002, 0.0001, 0.00005];
+  for (const start of starts) {
+    let w = sfCapWeights(start.slice(), cap);
+    let val = objective(w);
+    for (const step of steps) {
+      let improved = true, guard = 0;
+      while (improved && guard++ < 60) {
+        improved = false;
+        for (let i = 0; i < w.length; i++) {
+          for (let j = 0; j < w.length; j++) {
+            if (i === j) continue;
+            const delta = Math.min(step, w[j], cap - w[i]);
+            if (delta <= 1e-12) continue;
+            const trial = w.slice();
+            trial[i] += delta; trial[j] -= delta;
+            const tv = objective(trial);
+            if (tv > val + 1e-12) {
+              w = trial; val = tv; improved = true;
+            }
+          }
+        }
+      }
+    }
+    if (val > bestVal) { bestVal = val; best = w; }
+  }
+  return best;
+}
+function sfRenderFrontier() {
+  const basket = sfRows.filter(r => sfSelected.has(r.code))
+    .map(r => r.code);
+  const info = sfEl("sfBasketInfo");
+  if (basket.length < 2) {
+    info.textContent = "Chọn ít nhất 2 mã ở bảng Sharpe để tính " +
+      "Efficient Frontier (hiện đã chọn " + basket.length + ").";
+    sfEl("sfCompare").innerHTML = "";
+    sfEl("sfWeights").innerHTML = "";
+    sfCanvas("sfFrontier");
+    return;
+  }
+  const { rf, cap: capIn, sessions } = sfParams();
+  const k = basket.length;
+  const cap = Math.max(capIn, 1 / k);
+  // Aligned common dates within lookback.
+  const maps = basket.map(code => {
+    const s = sfData.histories.get(code);
+    return new Map(s.dates.map((d, i) => [d, s.closes[i]]));
+  });
+  let common = [...maps[0].keys()]
+    .filter(d => maps.every(m => m.has(d))).sort();
+  common = common.slice(-(sessions + 1));
+  const T = common.length - 1;
+  const rets = basket.map((code, i) => {
+    const px = common.map(d => maps[i].get(d));
+    const r = [];
+    for (let t = 0; t < T; t++) r.push(px[t + 1] / px[t] - 1);
+    return r;
+  });
+  const mu = rets.map(r => r.reduce((a, b) => a + b, 0) / T * 252);
+  const cov = basket.map((_, i) => basket.map((_, j) => {
+    const mi = mu[i] / 252, mj = mu[j] / 252;
+    let s = 0;
+    for (let t = 0; t < T; t++) s += (rets[i][t] - mi) * (rets[j][t] - mj);
+    return s / (T - 1) * 252;
+  }));
+  info.innerHTML = "Rổ danh mục (" + k + " mã): <b>" +
+    basket.join(", ") + "</b> · " + T + " phiên chung " + common[0] +
+    " → " + common[common.length - 1] + " · trần tỷ trọng " +
+    sfFmtPct(cap, 0) + "/mã" +
+    (cap > capIn ? " (đã nâng từ " + sfFmtPct(capIn, 0) +
+      " vì " + k + " mã cần trần tối thiểu " + sfFmtPct(1 / k, 0) +
+      " mới đủ 100%)" : "") + ".";
+  // 20,000 random capped-Dirichlet portfolios, fixed seed.
+  const rand = sfRng(1);
+  const cloud = [];
+  let bestRandom = null, bestRandomSharpe = -Infinity;
+  let lowVolRandom = null, lowVol = Infinity;
+  for (let n = 0; n < 20000; n++) {
+    const raw = basket.map(() => -Math.log(1 - rand()));
+    const sum = raw.reduce((a, b) => a + b, 0);
+    const w = sfCapWeights(raw.map(x => x / sum), cap);
+    const st = sfPortStats(w, mu, cov, rf);
+    cloud.push(st);
+    if (st.sharpe > bestRandomSharpe) {
+      bestRandomSharpe = st.sharpe; bestRandom = w;
+    }
+    if (st.vol < lowVol) { lowVol = st.vol; lowVolRandom = w; }
+  }
+  const equal = basket.map(() => 1 / k);
+  const greedy = basket.map(() => 0);
+  basket.map((_, i) => i).sort((a, b) => mu[b] - mu[a])
+    .forEach(i => {
+      const used = greedy.reduce((a, b) => a + b, 0);
+      greedy[i] = Math.min(cap, 1 - used);
+    });
+  const wMax = sfOptimize(
+    w => sfPortStats(w, mu, cov, rf).sharpe,
+    [bestRandom, equal, greedy], cap);
+  const wMin = sfOptimize(
+    w => -sfPortStats(w, mu, cov, rf).vol,
+    [lowVolRandom, equal, wMax], cap);
+  const stMax = sfPortStats(wMax, mu, cov, rf);
+  const stMin = sfPortStats(wMin, mu, cov, rf);
+  const stEq = sfPortStats(equal, mu, cov, rf);
+  // Frontier curve: min variance at target returns (penalty form).
+  const maxRet = sfPortStats(greedy, mu, cov, rf).ret;
+  const frontier = [];
+  let seedW = wMin;
+  for (let p = 0; p < 25; p++) {
+    const target = stMin.ret + (maxRet * 0.999 - stMin.ret) * p / 24;
+    const w = sfOptimize(w => {
+      const st = sfPortStats(w, mu, cov, rf);
+      return -(st.vol * st.vol +
+        100 * (st.ret - target) * (st.ret - target));
+    }, [seedW], cap);
+    const st = sfPortStats(w, mu, cov, rf);
+    if (Math.abs(st.ret - target) < 0.01) frontier.push(st);
+    seedW = w;
+  }
+  // Chart.
+  const s = sfCanvas("sfFrontier");
+  if (s) {
+    const vols = cloud.map(p => p.vol), rts = cloud.map(p => p.ret);
+    const xMin = Math.min(...vols, stMin.vol) * 0.92;
+    const xMax = Math.max(...vols) * 1.03;
+    const yMin = Math.min(...rts) * 0.95;
+    const yMax = Math.max(...rts, maxRet) * 1.03;
+    const a = sfAxes(s.c, s.w, s.h, xMin, xMax, yMin, yMax,
+      v => sfFmtPct(v, 0), v => sfFmtPct(v, 0));
+    const shMin = Math.min(...cloud.map(p => p.sharpe));
+    const shMax = Math.max(...cloud.map(p => p.sharpe));
+    for (const p of cloud) {
+      const t = shMax > shMin ? (p.sharpe - shMin) / (shMax - shMin) : 0;
+      s.c.fillStyle = "rgba(" + Math.round(40 + 215 * t) + "," +
+        Math.round(80 + 150 * t) + "," + Math.round(220 - 180 * t) +
+        ",0.55)";
+      s.c.fillRect(a.X(p.vol) - 1.2, a.Y(p.ret) - 1.2, 2.4, 2.4);
+    }
+    if (frontier.length > 1) {
+      s.c.strokeStyle = "#ff2020"; s.c.lineWidth = 2;
+      s.c.beginPath();
+      frontier.forEach((p, i) => {
+        if (i === 0) s.c.moveTo(a.X(p.vol), a.Y(p.ret));
+        else s.c.lineTo(a.X(p.vol), a.Y(p.ret));
+      });
+      s.c.stroke();
+    }
+    basket.forEach((code, i) => {
+      const v = Math.sqrt(cov[i][i]);
+      s.c.strokeStyle = "#fff"; s.c.lineWidth = 1.2;
+      s.c.beginPath(); s.c.arc(a.X(v), a.Y(mu[i]), 4, 0, 7);
+      s.c.stroke();
+      s.c.fillStyle = "#fff"; s.c.font = "11px Arial";
+      s.c.fillText(code, a.X(v) + 6, a.Y(mu[i]) + 4);
+    });
+    const mark = (st, glyph, color) => {
+      s.c.fillStyle = color;
+      s.c.font = "bold 20px Arial"; s.c.textAlign = "center";
+      s.c.fillText(glyph, a.X(st.vol), a.Y(st.ret) + 7);
+      s.c.textAlign = "left";
+    };
+    mark(stMax, "★", "#ffff00");
+    mark(stMin, "◆", "#7fd4ff");
+    s.c.fillStyle = "#999"; s.c.font = "11px Arial";
+    s.c.fillText("Vol/năm →", s.w - 76, s.h - 12);
+  }
+  const cmpRow = (name, st) => "<tr><td>" + name + "</td><td>" +
+    sfFmtPct(st.ret) + "</td><td>" + sfFmtPct(st.vol) +
+    "</td><td><b>" + sfFmtNum(st.sharpe, 3) + "</b></td></tr>";
+  sfEl("sfCompare").innerHTML =
+    cmpRow("★ Max Sharpe (tối ưu)", stMax) +
+    cmpRow("◆ Min volatility (tối ưu)", stMin) +
+    cmpRow("Chia đều", stEq) +
+    cmpRow("Tốt nhất trong 20.000 ngẫu nhiên",
+      sfPortStats(bestRandom, mu, cov, rf));
+  sfEl("sfWeights").innerHTML = basket.map((code, i) => {
+    const cell = v => v > 0.005
+      ? '<td title="' + sfFmtNum(v * 100, 2) + '%">' +
+        sfFmtNum(v * 100, 1) + "%</td>"
+      : '<td title="' + sfFmtNum(v * 100, 2) + '%">—</td>';
+    return "<tr><td>" + code + "</td>" + cell(wMax[i]) +
+      cell(wMin[i]) + cell(equal[i]) + "</tr>";
+  }).join("");
+  sfEl("sfNote").innerHTML =
+    "* Return danh mục là trung bình số học (mean return ngày × 252) " +
+    "theo công thức danh mục, khác return kép CAGR ở bảng Sharpe. " +
+    "Đây là <b>tối ưu trong mẫu (in-sample)</b>: optimizer nhìn đúng " +
+    "kỳ lịch sử nó được chấm điểm, return quá khứ không phải dự báo, " +
+    "và mã có return trung bình cao do may mắn sẽ được optimizer " +
+    "thích. Đổi khoảng năm hoặc rổ mã mà tỷ trọng nhảy mạnh thì " +
+    "đầu vào quá nhiễu để tin. Chưa tính phí giao dịch, thuế và độ " +
+    "trôi tỷ trọng giữa các lần cân bằng. Nội dung giáo dục, không " +
+    "phải khuyến nghị mua/bán.";
+}
+function sfOnOpen() {
+  if (!sfData) { sfLoad(false); return; }
+  // Canvases had zero width while the sheet was hidden: redraw.
+  sfRenderCharts();
+  sfRenderFrontier();
+}
+document.querySelectorAll(".sfYears").forEach(btn => {
+  btn.onclick = () => {
+    sfYears = Number(btn.dataset.years);
+    document.querySelectorAll(".sfYears").forEach(b =>
+      b.classList.toggle("active", b === btn));
+    sfCompute();
+  };
+});
+["sfRf", "sfCap"].forEach(id => {
+  sfEl(id).addEventListener("change", () => sfCompute());
+});
+sfEl("sfSearch").addEventListener("input", () => sfRenderTable());
+sfEl("sfReload").onclick = () => sfLoad(true);
+
 
 const startSymbol = (new URLSearchParams(location.search).get("symbol") || "GVR")
   .toUpperCase();
