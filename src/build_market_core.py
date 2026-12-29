@@ -11,10 +11,7 @@ also written to data/rs/market-core.json because
 the existing daily GitHub workflow commits data/rs (build_rs.py
 calls this module), letting history update daily without Van having
 to edit the workflow. Fail-visible: >20% fetch failures writes
-nothing. Momentum counts (Van, 2026-12-28) cover exactly the
-364-ticker universe in data/universe.txt with no liquidity gate;
->20% of that universe failing to fetch also writes nothing, so the
-pane never silently undercounts.
+nothing.
 """
 
 import json
@@ -33,7 +30,6 @@ from market_core import (CORE_EMAS, VNMIDCAP_CODES,  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_PATHS = [os.path.join(ROOT, "data", "market-core.json"),
              os.path.join(ROOT, "data", "rs", "market-core.json")]
-UNIVERSE_PATH = os.path.join(ROOT, "data", "universe.txt")
 START_DATE = "2013-01-01"
 
 
@@ -70,18 +66,12 @@ def fetch_long(code, retries=3):
 def build_market_core_history():
     started = time.time()
     codes = fetch_all_codes()
-    with open(UNIVERSE_PATH, encoding="utf-8") as fh:
-        momentum_universe = frozenset(
-            ln.strip() for ln in fh if ln.strip())
-    print(f"Momentum universe: {len(momentum_universe)} tickers")
     # Stream: full history for ~1500 tickers is too much to hold at
     # once, so count each ticker as it arrives and merge the counts.
     merged = {length: {} for length in CORE_EMAS}  # day -> [above, under]
     merged_mid = {length: {} for length in CORE_EMAS}
     merged_buyab = {}  # day -> [total, a, b]
-    merged_momentum = {}  # day -> [gt85, gt60, lt60, total]
     fetched, failures = 0, []
-    universe_fetched = 0
     with ThreadPoolExecutor(max_workers=12) as pool:
         futs = {pool.submit(fetch_long, c): c for c in codes}
         for fut in as_completed(futs):
@@ -91,11 +81,8 @@ def build_market_core_history():
                 failures.append(code)
                 continue
             fetched += 1
-            if code in momentum_universe:
-                universe_fetched += 1
-            part = compute_market_core(
-                {code: bars}, start_date=START_DATE,
-                momentum_universe=momentum_universe)
+            part = compute_market_core({code: bars},
+                                       start_date=START_DATE)
             for length in CORE_EMAS:
                 slot = merged[length]
                 for i, day in enumerate(part["dates"]):
@@ -113,29 +100,14 @@ def build_market_core_history():
                 cur[0] += part["buyab"]["total"][i]
                 cur[1] += part["buyab"]["a"][i]
                 cur[2] += part["buyab"]["b"][i]
-            for i, day in enumerate(part["dates"]):
-                total = part["momentum"]["total"][i]
-                if not total:
-                    continue
-                cur = merged_momentum.setdefault(day, [0, 0, 0, 0])
-                cur[0] += part["momentum"]["gt85"][i]
-                cur[1] += part["momentum"]["gt60"][i]
-                cur[2] += part["momentum"]["lt60"][i]
-                cur[3] += total
     print(f"Market core fetched {fetched}/{len(codes)}; "
           f"failures {len(failures)}")
-    print(f"Momentum universe fetched {universe_fetched}/"
-          f"{len(momentum_universe)}")
     if len(failures) > 0.2 * len(codes):
         print("ERROR: >20% fetch failures; writing nothing.",
               file=sys.stderr)
         return 1
-    if universe_fetched < 0.8 * len(momentum_universe):
-        print("ERROR: >20% of Momentum universe failed to fetch; "
-              "writing nothing.", file=sys.stderr)
-        return 1
     dates = sorted({d for length in CORE_EMAS for d in merged[length]}
-                   | set(merged_buyab) | set(merged_momentum))
+                   | set(merged_buyab))
     core = {"dates": dates}
     for length in CORE_EMAS:
         core[f"ema{length}"] = {
@@ -155,12 +127,6 @@ def build_market_core_history():
         "a": [merged_buyab.get(d, [0, 0, 0])[1] for d in dates],
         "b": [merged_buyab.get(d, [0, 0, 0])[2] for d in dates],
     }
-    core["momentum"] = {
-        key: [(merged_momentum[d][idx] if d in merged_momentum
-               else None) for d in dates]
-        for idx, key in enumerate(("gt85", "gt60", "lt60", "total"))
-    }
-    core["momentum_universe_size"] = len(momentum_universe)
     if not core["dates"]:
         print("ERROR: no market core dates; writing nothing.",
               file=sys.stderr)
@@ -192,11 +158,6 @@ def build_market_core_history():
               f"Under={under} Total={above + under}")
     print(f"BuyAB {latest}: Total={core['buyab']['total'][-1]} "
           f"A={core['buyab']['a'][-1]} B={core['buyab']['b'][-1]}")
-    print(f"Momentum {latest}: >85={core['momentum']['gt85'][-1]} "
-          f">60={core['momentum']['gt60'][-1]} "
-          f"<60={core['momentum']['lt60'][-1]} "
-          f"Total={core['momentum']['total'][-1]}/"
-          f"{len(momentum_universe)}")
     print(f"Wrote market-core.json ({len(text)} bytes) "
           f"in {time.time() - started:.1f}s")
     return 0

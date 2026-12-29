@@ -940,7 +940,6 @@ async function fetchBoardSnapshot() {
     }
     renderFundamentals();
     if (d.market_core) applyMarketCorePoint(d.market_core);
-    if (d.momentum_counts) applyMomentumPoint(d.momentum_counts);
     if (d.sectors) applySectorPoint(d.sectors);
     return d;
   } catch (e) {
@@ -1298,15 +1297,14 @@ async function runRsFallback(targetDate) {
     const rsLongByCode = new Map(universe.map(code =>
       [code, values.get(code).long]));
     const [choMua1, choMua2] = buildChoMuaJS(histories, rsLongByCode);
-    const marketCore = buildMarketCoreJS(histories, targetDate,
-      new Set(universe));
+    const marketCore = buildMarketCoreJS(histories, targetDate);
     // Sector baskets live in sectors-index.json, which otherwise loads
     // only when the Ngành sheet is opened. Load it before computing,
     // or a scan run from the stock sheet silently yields no sector
     // point and Ngành stays on the previous session. Same for the
     // Market Core history: load it before applying the fallback
-    // point so the point (incl. Momentum counts) lands in the series
-    // even when the Lõi thị trường sheet has not been opened yet.
+    // point so the point lands in the series even when the
+    // Lõi thị trường sheet has not been opened yet.
     await loadSectors();
     await loadCoreHistory();
     const sectors = buildSectorsJS(histories, targetDate);
@@ -2348,12 +2346,8 @@ function draw() {
 // every 5 minutes from the snapshot market_core key or the in-browser
 // whole-market fallback scan. Sixth pane: Buy A & B bottom-signal
 // counts per session (Van's AFL, counted not carded; see
-// src/market_core.py). Seventh pane (Van, 2026-12-28): Momentum
-// counts over his exact 364-ticker universe, no liquidity gate:
-// RS_Line > 85 purple, > 60 bright green (nested, includes > 85),
-// < 60 light blue; RS_Line exactly 60 counts in neither >60 nor
-// <60. Total valid shown against 364 in the title. No FTD markers
-// / Trend Template pane: Van has not sent that code yet.
+// src/market_core.py). No FTD markers / Trend Template pane:
+// Van has not sent that code yet.
 const coreCanvas = document.getElementById("coreChart");
 const coreCtx = coreCanvas.getContext("2d");
 let activeSheet = "stock";
@@ -2366,7 +2360,6 @@ let coreViewStart = 0, coreViewCount = 260, coreHover = -1;
 let coreRangeBars = 260;
 let coreLoading = false;
 let pendingCorePoint = null;
-let pendingMomentumPoint = null;
 
 // VNMIDCAP constituents (HOSE, ky thang 10/2026, effective
 // 16/11/2026): Market Core on the VNMIDCAP side counts ONLY
@@ -2436,28 +2429,14 @@ function buyABSignalJS(s, targetIdx) {
   }
   return [buyA, buyB];
 }
-function buildMarketCoreJS(histories, targetDate, momentumUniverse) {
+function buildMarketCoreJS(histories, targetDate) {
   const point = { date: targetDate, ema20: [0, 0], ema50: [0, 0],
-    ema100: [0, 0], buyab: [0, 0, 0], momentum: [0, 0, 0, 0],
+    ema100: [0, 0], buyab: [0, 0, 0],
     midcap: { ema20: [0, 0], ema50: [0, 0], ema100: [0, 0] } };
   for (const [code, s] of histories) {
     if (code.length !== 3) continue;
     const i = s.dates.indexOf(targetDate);
     if (i < 0) continue;
-    // Momentum counts: exact 364 universe, no liquidity gate; only
-    // insufficient history (~505 bars) or invalid data excludes.
-    // Fallback history is ~800 days (~546 sessions), so RS_Line EMA
-    // seeding starts ~42 PercentRank values back; the seed weight
-    // (2/3)^42 is negligible for full-window tickers.
-    if (momentumUniverse && momentumUniverse.has(code)) {
-      const line = rsLineLast(s.closes.slice(0, i + 1));
-      if (line !== null && isFinite(line)) {
-        point.momentum[3]++;
-        if (line > 85) point.momentum[0]++;
-        if (line > 60) point.momentum[1]++;
-        else if (line < 60) point.momentum[2]++;
-      }
-    }
     const [buyA, buyB] = buyABSignalJS(s, i);
     if (buyA || buyB) {
       point.buyab[0]++;
@@ -2502,64 +2481,7 @@ function rebuildCoreByDate() {
       ? [coreSeries.buyab.total[i], coreSeries.buyab.a[i],
          coreSeries.buyab.b[i]]
       : null,
-    momentum: coreSeries.momentum &&
-        coreSeries.momentum.total[i]
-      ? [coreSeries.momentum.gt85[i], coreSeries.momentum.gt60[i],
-         coreSeries.momentum.lt60[i], coreSeries.momentum.total[i]]
-      : null,
   }));
-}
-function ensureMomentumSeries() {
-  if (!coreSeries.momentum) {
-    // History file predates the Momentum pane: pad with nulls so
-    // old sessions show no data instead of fake zeros.
-    const dates = coreSeries.dates;
-    coreSeries.momentum = { gt85: dates.map(() => null),
-      gt60: dates.map(() => null), lt60: dates.map(() => null),
-      total: dates.map(() => null) };
-  }
-}
-function applyMomentumPoint(mc) {
-  // Snapshot momentum_counts {date, gt85, gt60, lt60, total}: merge
-  // into the core series even if market_core point is absent/older.
-  if (!mc || !mc.date || !isFinite(mc.total) || !mc.total) return;
-  if (!coreSeries) { pendingMomentumPoint = mc; return; }
-  const dates = coreSeries.dates;
-  const last = dates[dates.length - 1];
-  if (mc.date < last) return;
-  ensureMomentumSeries();
-  if (mc.date > last) {
-    // No core point for this date yet: extend with nulls (core
-    // panes show no data that session, never fake zeros); a later
-    // market_core point for the same date fills them in.
-    dates.push(mc.date);
-    for (const len of [20, 50, 100]) {
-      coreSeries["ema" + len].above.push(null);
-      coreSeries["ema" + len].under.push(null);
-      if (coreSeries.midcap) {
-        coreSeries.midcap["ema" + len].above.push(null);
-        coreSeries.midcap["ema" + len].under.push(null);
-      }
-    }
-    if (!coreSeries.buyab) {
-      coreSeries.buyab = { total: dates.map(() => null),
-        a: dates.map(() => null), b: dates.map(() => null) };
-    } else {
-      coreSeries.buyab.total.push(null);
-      coreSeries.buyab.a.push(null);
-      coreSeries.buyab.b.push(null);
-    }
-    for (const k of ["gt85", "gt60", "lt60", "total"]) {
-      coreSeries.momentum[k].push(null);
-    }
-  }
-  const i = dates.length - 1;
-  coreSeries.momentum.gt85[i] = mc.gt85;
-  coreSeries.momentum.gt60[i] = mc.gt60;
-  coreSeries.momentum.lt60[i] = mc.lt60;
-  coreSeries.momentum.total[i] = mc.total;
-  rebuildCoreByDate();
-  if (activeSheet === "core") drawCore();
 }
 function applyMarketCorePoint(point) {
   if (!point || !point.date) return;
@@ -2571,7 +2493,6 @@ function applyMarketCorePoint(point) {
     coreSeries.buyab = { total: dates.map(() => 0),
       a: dates.map(() => 0), b: dates.map(() => 0) };
   }
-  ensureMomentumSeries();
   if (point.midcap && !coreSeries.midcap) {
     // History file predates the midcap series: pad with nulls so
     // old sessions show no midcap data instead of fake zeros.
@@ -2596,12 +2517,6 @@ function applyMarketCorePoint(point) {
       coreSeries.buyab.a[i] = point.buyab[1];
       coreSeries.buyab.b[i] = point.buyab[2];
     }
-    if (Array.isArray(point.momentum) && point.momentum[3]) {
-      coreSeries.momentum.gt85[i] = point.momentum[0];
-      coreSeries.momentum.gt60[i] = point.momentum[1];
-      coreSeries.momentum.lt60[i] = point.momentum[2];
-      coreSeries.momentum.total[i] = point.momentum[3];
-    }
   };
   if (point.date === last) {
     setAt(dates.length - 1);
@@ -2619,9 +2534,6 @@ function applyMarketCorePoint(point) {
     coreSeries.buyab.total.push(ba[0]);
     coreSeries.buyab.a.push(ba[1]);
     coreSeries.buyab.b.push(ba[2]);
-    for (const k of ["gt85", "gt60", "lt60", "total"]) {
-      coreSeries.momentum[k].push(null);
-    }
     setAt(dates.length - 1);
   }
   rebuildCoreByDate();
@@ -2641,11 +2553,6 @@ async function loadCoreHistory() {
         if (pendingCorePoint) {
           const p = pendingCorePoint; pendingCorePoint = null;
           applyMarketCorePoint(p);
-        }
-        if (pendingMomentumPoint) {
-          const mc = pendingMomentumPoint;
-          pendingMomentumPoint = null;
-          applyMomentumPoint(mc);
         }
         return;
       }
@@ -2760,8 +2667,7 @@ function drawCore() {
   const right = 58, left = 6, plotW = W - left - right;
   const monthH = 18, top0 = 6;
   const panesH = H - top0 - monthH - 8;
-  // 7 panes: index, volume, 3 Market Core, Buy A & B, Momentum counts
-  const fracs = [0.26, 0.11, 0.126, 0.126, 0.126, 0.126, 0.126];
+  const fracs = [0.30, 0.13, 0.1425, 0.1425, 0.1425, 0.1425];
   const tops = [], bots = [];
   let yCursor = top0;
   fracs.forEach((f, i) => {
@@ -2820,11 +2726,11 @@ function drawCore() {
       if (xx > left + 14 && xx < left + plotW - 10) {
         c.strokeStyle = "#222";
         c.beginPath(); c.moveTo(xx, tops[0]);
-        c.lineTo(xx, bots[6]); c.stroke();
+        c.lineTo(xx, bots[5]); c.stroke();
         const m = Number(coreBars[i].date.slice(5, 7));
         c.fillStyle = COLORS.text;
         c.fillText(m === 1 ? coreBars[i].date.slice(0, 4) : MONTHS[m - 1],
-          xx, bots[6] + monthH / 2);
+          xx, bots[5] + monthH / 2);
       }
     }
   }
@@ -3044,99 +2950,11 @@ function drawCore() {
       c.textAlign = "left";
     }
   }
-  // Seventh pane: Momentum counts over Van's 364-ticker universe
-  {
-    const pane = 6, top = tops[pane], bot = bots[pane], h = bot - top;
-    const momAt = i => {
-      const e = coreByDate.get(coreBars[i].date);
-      return e && e.momentum ? e.momentum : null;
-    };
-    let momMax = 10;
-    for (let i = i0; i <= i1; i++) {
-      const m = momAt(i);
-      if (m) momMax = Math.max(momMax, m[0], m[1], m[2]);
-    }
-    momMax *= 1.15;
-    const y = v => bot - v / momMax * h;
-    c.font = "10px Arial"; c.textBaseline = "middle";
-    [0, 0.5, 1].forEach(f => {
-      const v = momMax * f / 1.15;
-      c.strokeStyle = COLORS.grid; c.lineWidth = 1;
-      c.beginPath(); c.moveTo(left, y(v));
-      c.lineTo(left + plotW, y(v)); c.stroke();
-      c.fillStyle = COLORS.text; c.textAlign = "left";
-      c.fillText(fmt(v, 0), left + plotW + 6, y(v));
-    });
-    // <60 light blue, >60 bright green (nested incl. >85), >85 purple
-    for (const [idx, color, width] of
-         [[2, COLORS.lightBlue, 1.5], [1, COLORS.green, 2],
-          [0, COLORS.purple, 2]]) {
-      c.strokeStyle = color; c.lineWidth = width;
-      c.beginPath();
-      let started = false;
-      for (let i = i0; i <= i1; i++) {
-        const m = momAt(i);
-        if (!m) { started = false; continue; }
-        if (!started) { c.moveTo(x(i), y(m[idx])); started = true; }
-        else c.lineTo(x(i), y(m[idx]));
-      }
-      c.stroke();
-      c.fillStyle = color;
-      for (let i = i0; i <= i1; i++) {
-        const m = momAt(i);
-        if (!m) continue;
-        c.beginPath(); c.arc(x(i), y(m[idx]), 1.8, 0, Math.PI * 2);
-        c.fill();
-      }
-    }
-    const curMom = momAt(curIdx);
-    c.textAlign = "left"; c.textBaseline = "top";
-    c.fillStyle = "#fff"; c.font = "bold 12px Arial";
-    let title = "Số mã theo Momentum (364 mã)  " + dmy;
-    title += curMom
-      ? "   >85: " + curMom[0] + "  |  >60: " + curMom[1] +
-        "  |  <60: " + curMom[2] + "  |  Total: " + curMom[3] +
-        "/364  (=60 không tính)"
-      : "   chưa có dữ liệu Momentum";
-    c.fillText(title, left + 4, top + 2);
-    // Right tags for the last visible bar, nudged apart on overlap
-    const lastMom = momAt(lastVisibleIdx);
-    if (lastMom) {
-      const tags = [[0, COLORS.purple, "#fff"],
-                    [1, COLORS.green, "#000"],
-                    [2, COLORS.lightBlue, "#000"]]
-        .map(([idx, color, fg]) => ({ idx, color, fg,
-          ty: Math.max(top + 9, Math.min(bot - 9, y(lastMom[idx]))) }))
-        .sort((a, b) => a.ty - b.ty);
-      for (let k = 1; k < tags.length; k++) {
-        if (tags[k].ty - tags[k - 1].ty < 19) {
-          tags[k].ty = tags[k - 1].ty + 19;
-        }
-      }
-      for (let k = tags.length - 1; k >= 0; k--) {
-        tags[k].ty = Math.min(tags[k].ty, bot - 9 -
-          (tags.length - 1 - k) * 19);
-        if (k > 0 && tags[k].ty - tags[k - 1].ty < 19) {
-          tags[k - 1].ty = tags[k].ty - 19;
-        }
-      }
-      for (const t of tags) {
-        const ty = Math.max(top + 9, t.ty);
-        c.fillStyle = t.color;
-        c.fillRect(left + plotW + 1, ty - 9, right - 3, 18);
-        c.fillStyle = t.fg; c.font = "bold 10px Arial";
-        c.textAlign = "center"; c.textBaseline = "middle";
-        c.fillText(String(lastMom[t.idx]),
-          left + plotW + right / 2, ty);
-      }
-      c.textAlign = "left";
-    }
-  }
   // Crosshair
   if (coreHover >= i0 && coreHover <= i1) {
     c.strokeStyle = "#666"; c.lineWidth = 1; c.setLineDash([4, 4]);
     c.beginPath(); c.moveTo(x(coreHover), tops[0]);
-    c.lineTo(x(coreHover), bots[6]); c.stroke();
+    c.lineTo(x(coreHover), bots[5]); c.stroke();
     c.setLineDash([]);
   }
 }
@@ -3182,7 +3000,7 @@ document.getElementById("coreVNINDEX").onclick =
   () => setCoreSymbol("VNINDEX", "VNINDEX");
 document.getElementById("coreVNMIDCAP").onclick =
   () => setCoreSymbol("VNMIDCAP", "VNMID");
-// Core pan / zoom / crosshair (synchronised across its 7 panes)
+// Core pan / zoom / crosshair (synchronised across its 6 panes)
 const corePointers = new Map();
 let coreDragX = null, coreDragStart = 0;
 let corePinchDist = 0, corePinchCount = 0, corePinchStart = 0;

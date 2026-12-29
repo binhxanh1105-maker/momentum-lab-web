@@ -10,13 +10,7 @@ Output data/rs-latest.json:
  "heatmap":[{"s","rs","v","shift"} x60], "heatmap_date",
  "heatmap_long":[... x60], "heatmap_long_date",
  "cho_mua_1":[{"s","chg","h10"}], "cho_mua_2":[{"s","chg"}],
- "market_up": bool,
- "momentum_counts": {"date","gt85","gt60","lt60","total"} or null}
-Momentum counts (Van, 2026-12-28): tickers of the exact 364-ticker
-universe by Momentum RS_Line (>85 / >60 incl. >85 / <60; =60 in
-neither), no liquidity gate, only insufficient history (~505 bars)
-or no bar that session excludes; also inside market_core.momentum
-as [gt85, gt60, lt60, total].
+ "market_up": bool}
 null where a ticker's rank is undefined on that date.
 Fail-visible: >20% universe fetch failures -> exit non-zero, write
 nothing. Heatmap / Cho mua scan failure keeps the previous boards
@@ -405,7 +399,6 @@ def main():
     old_heatmap_long, old_heatmap_long_date = None, None
     old_cho1 = old_cho2 = old_market_up = None
     old_market_core = None
-    old_momentum_counts = None
     old_sectors = None
     try:
         with open(OUT_PATH, encoding="utf-8") as fh:
@@ -424,8 +417,6 @@ def main():
             old_market_up = old["market_up"]
         if isinstance(old.get("market_core"), dict):
             old_market_core = old["market_core"]
-        if isinstance(old.get("momentum_counts"), dict):
-            old_momentum_counts = old["momentum_counts"]
         if isinstance(old.get("sectors"), dict):
             old_sectors = old["sectors"]
     except Exception:  # noqa: BLE001 - no/invalid old file: no UP/DN base
@@ -496,22 +487,12 @@ def main():
     market_core = None
     if scan_ok:
         try:
-            market_core = latest_market_core(histories, set(universe))
+            market_core = latest_market_core(histories)
         except Exception as exc:  # noqa: BLE001 - keep old core point
             print(f"WARNING: market core failed ({exc}); keeping old.",
                   file=sys.stderr)
     if market_core is None:
         market_core = old_market_core
-    momentum_counts = None
-    if (isinstance(market_core, dict)
-            and isinstance(market_core.get("momentum"), list)
-            and market_core.get("date")):
-        gt85, gt60, lt60, total = market_core["momentum"]
-        momentum_counts = {"date": market_core["date"], "gt85": gt85,
-                           "gt60": gt60, "lt60": lt60, "total": total}
-    if momentum_counts is None:
-        momentum_counts = old_momentum_counts
-    print(f"momentum_counts={momentum_counts}")
     sectors = None
     if scan_ok:
         try:
@@ -545,7 +526,6 @@ def main():
         "cho_mua_2": cho2,
         "market_up": market_up,
         "market_core": market_core,
-        "momentum_counts": momentum_counts,
         "sectors": sectors,
     }
     text = json.dumps(payload, separators=(",", ":"))

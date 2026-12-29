@@ -34,29 +34,10 @@ Counts per session: total (A or B, both counted once), a, b.
 No RS/rank. EMA seeded with first value; a flat HHV==LLV window
 carries the previous stochastic value (0 before the first).
 
-Momentum counts (Van, 2026-12-28): a seventh pane below Buy A & B
-counting, per session, tickers of Van's exact 364-ticker universe
-(data/universe.txt, passed in by the caller) by their Momentum
-RS_Line = EMA(PercentRank(RS_Raw,252),5) with RS_Raw =
-0.4*C/Ref(C,-63) + 0.2*C/Ref(C,-126) + 0.2*C/Ref(C,-189) +
-0.2*C/Ref(C,-252) and AmiBroker PercentRank (100 * count of the 252
-preceding RS_Raw values strictly below the current one / 252; ties
-not counted). Three nested counts: gt85 (RS_Line > 85), gt60
-(RS_Line > 60, includes gt85), lt60 (RS_Line < 60); RS_Line exactly
-60 counts in neither gt60 nor lt60, exactly 85 counts in gt60 only.
-NO liquidity/price/volume filter: a universe ticker is excluded
-only when it has no bar that session or insufficient history for a
-full PercentRank window (~505 bars) or invalid closes; total is the
-number counted, shown against 364 in the pane title. EMA seeded
-with the first valid PercentRank, matching the stock chart; a
-session with an invalid PercentRank window is not counted and the
-EMA state carries over, again matching the chart.
-
 Histories use the build_rs_latest.py shape:
 {code: {day: (open, high, low, close, volume)}}.
 """
 
-import bisect
 from collections import deque
 
 CORE_EMAS = (20, 50, 100)
@@ -100,66 +81,15 @@ def _push_extreme(dq, i, value, window, want_max):
     return dq[0][1]
 
 
-def momentum_line_series(closes):
-    """Momentum RS_Line per bar index, None where undefined.
-
-    RS_Raw from bar 252, PercentRank over the 252 preceding RS_Raw
-    values (all must be valid), RS_Line = EMA(PercentRank, 5) seeded
-    with the first valid PercentRank. Sliding sorted window via
-    bisect: count of preceding values strictly below the current
-    one is bisect_left on the sorted window.
-    """
-    n = len(closes)
-    raw = [None] * n
-    for i in range(252, n):
-        c = closes[i]
-        refs = (closes[i - 63], closes[i - 126],
-                closes[i - 189], closes[i - 252])
-        if not c or c <= 0 or any(not r or r <= 0 for r in refs):
-            continue
-        raw[i] = (0.4 * c / refs[0] + 0.2 * c / refs[1]
-                  + 0.2 * c / refs[2] + 0.2 * c / refs[3])
-    out = [None] * n
-    window = []  # sorted valid raw[i-252:i], only when complete
-    invalid = 0   # None count inside the current 252 window
-    ema = None
-    for i in range(n):
-        # Slide: window must hold raw[i-252:i] before scoring bar i.
-        if i >= 252:
-            entering = raw[i - 1]
-            if entering is None:
-                invalid += 1
-            else:
-                bisect.insort(window, entering)
-            if i >= 504:
-                leaving = raw[i - 253]
-                if leaving is None:
-                    invalid -= 1
-                else:
-                    del window[bisect.bisect_left(window, leaving)]
-        if i < 504 or raw[i] is None or invalid or len(window) != 252:
-            continue
-        pct = 100.0 * bisect.bisect_left(window, raw[i]) / 252
-        ema = pct if ema is None else ema + (pct - ema) / 3.0
-        out[i] = ema
-    return out
-
-
-def compute_market_core(histories, start_date=None,
-                        momentum_universe=None):
-    """Return {dates, ema20:{above,under}, ..., buyab:{total,a,b},
-    momentum:{gt85,gt60,lt60,total}}.
+def compute_market_core(histories, start_date=None):
+    """Return {dates, ema20:{above,under}, ..., buyab:{total,a,b}}.
 
     Core counts start once a ticker has at least 100 bars and a full
     10-bar liquidity window. Buy A/B counts start at BarCount > 100.
-    Momentum counts cover only momentum_universe (Van's 364 codes);
-    sessions with no counted ticker get nulls, never fake zeros.
     """
     counts = {length: {} for length in CORE_EMAS}  # day -> [above, under]
     counts_mid = {length: {} for length in CORE_EMAS}
     buyab = {}  # day -> [total, a, b]
-    momentum = {}  # day -> [gt85, gt60, lt60, total]
-    momentum_universe = momentum_universe or frozenset()
     for code, bars in histories.items():
         if len(code) != 3 or not bars:
             continue
@@ -169,20 +99,6 @@ def compute_market_core(histories, start_date=None,
         lows = [bars[d][2] for d in days]
         closes = [bars[d][3] for d in days]
         volumes = [bars[d][4] for d in days]
-        if code in momentum_universe:
-            for day, line in zip(days, momentum_line_series(closes)):
-                if line is None:
-                    continue
-                if start_date and day < start_date:
-                    continue
-                slot = momentum.setdefault(day, [0, 0, 0, 0])
-                slot[3] += 1
-                if line > 85:
-                    slot[0] += 1
-                if line > 60:
-                    slot[1] += 1
-                elif line < 60:
-                    slot[2] += 1
         emas = {length: None for length in CORE_EMAS}
         turnover10 = 0.0
         turnover20 = 0.0
@@ -276,7 +192,7 @@ def compute_market_core(histories, start_date=None,
     dates = sorted({d for length in CORE_EMAS for d in counts[length]}
                    | {d for length in CORE_EMAS
                       for d in counts_mid[length]}
-                   | set(buyab) | set(momentum))
+                   | set(buyab))
     out = {"dates": dates}
     for length in CORE_EMAS:
         out[f"ema{length}"] = {
@@ -294,18 +210,12 @@ def compute_market_core(histories, start_date=None,
         "a": [buyab.get(d, [0, 0, 0])[1] for d in dates],
         "b": [buyab.get(d, [0, 0, 0])[2] for d in dates],
     }
-    out["momentum"] = {
-        key: [(momentum[d][idx] if d in momentum else None)
-              for d in dates]
-        for idx, key in enumerate(("gt85", "gt60", "lt60", "total"))
-    }
     return out
 
 
-def latest_market_core(histories, momentum_universe=None):
-    """Latest-session core + Buy A/B + Momentum point (5-min snapshot)."""
-    core = compute_market_core(histories,
-                               momentum_universe=momentum_universe)
+def latest_market_core(histories):
+    """Latest-session core + Buy A/B point for the 5-minute snapshot."""
+    core = compute_market_core(histories)
     if not core["dates"]:
         return None
     point = {"date": core["dates"][-1]}
@@ -322,9 +232,4 @@ def latest_market_core(histories, momentum_universe=None):
     point["buyab"] = [core["buyab"]["total"][-1],
                       core["buyab"]["a"][-1],
                       core["buyab"]["b"][-1]]
-    mom_total = core["momentum"]["total"][-1]
-    point["momentum"] = (
-        [core["momentum"]["gt85"][-1], core["momentum"]["gt60"][-1],
-         core["momentum"]["lt60"][-1], mom_total]
-        if mom_total else None)
     return point
