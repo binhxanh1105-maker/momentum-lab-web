@@ -761,6 +761,7 @@ let boardSnapshotStamp = null;  // date + updated_at of last snapshot seen
 let snapshotFetching = false;   // guards overlapping rs-latest.json fetches
 let lastSnapshotCheckAt = 0;
 let latestSnapshotDate = null; // date field of last rs-latest.json seen
+let latestSnapshotUpdatedAt = 0; // updated_at of last snapshot, epoch ms
 let rsUniverseCache = null;    // 364 tickers from data/universe.txt
 let rsFallbackRunning = false; // guards overlapping in-browser RS runs
 let lastRsFallbackStartedAt = 0;
@@ -1036,6 +1037,70 @@ function fmtTimeICT(value, withSeconds) {
 function clockNow() {
   return fmtTimeICT(new Date(), true);
 }
+function parseTimeMs(value) {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string" || !value.trim()) return 0;
+  const t = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value.trim())
+    ? value.trim() : value.trim() + "+07:00";
+  const ms = Date.parse(t);
+  return isNaN(ms) ? 0 : ms;
+}
+// Vietnam-time calendar parts for an instant, whatever the viewer's
+// timezone: {date: "YYYY-MM-DD", minutes: since midnight ICT, weekday}
+function ictParts(nowMs) {
+  const parts = {};
+  new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh",
+    weekday: "short", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(nowMs))
+    .forEach(x => { parts[x.type] = x.value; });
+  return { date: parts.year + "-" + parts.month + "-" + parts.day,
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+    weekday: parts.weekday };
+}
+// Should the in-browser fallback scan run because the GitHub snapshot
+// is stale? Root cause of the 29/12/2026 stale boards: the old trigger
+// compared only the snapshot DATE with the chart's latest session, so
+// a same-date snapshot from 13:07 never triggered a rescan all
+// afternoon while the GitHub cron was not firing. Now the snapshot's
+// updated_at age counts too:
+// - trading window Mon-Fri 09:00-15:35 ICT: scan when the snapshot is
+//   from an earlier date or its updated_at is over 10 minutes old
+//   (two missed 5-minute cycles);
+// - a same-session snapshot stamped before the 15:00 close that is
+//   over 10 minutes old still triggers after the close (evening, next
+//   morning, weekend) until close data is obtained, so boards do not
+//   stay on a midday snapshot overnight;
+// - a same-session snapshot stamped at/after 15:00 ICT is the final
+//   close snapshot: never rescan for it;
+// - a snapshot older than the chart's latest session triggers once
+//   that session has started (09:00 ICT) or on a later day.
+function boardFallbackNeeded(nowMs, snapDate, snapUpdatedMs, lastDate,
+    coreStale) {
+  if (!lastDate) return false;
+  const p = ictParts(nowMs);
+  const tradingDay = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    .includes(p.weekday);
+  const inWindow = tradingDay && p.minutes >= 540 && p.minutes <= 935;
+  if (coreStale && inWindow) return true;
+  const ageMs = snapUpdatedMs ? nowMs - snapUpdatedMs : Infinity;
+  if (!snapDate) {
+    return inWindow || (lastDate === p.date && p.minutes >= 540);
+  }
+  if (snapDate < lastDate) {
+    return inWindow || p.date > lastDate ||
+      (p.date === lastDate && p.minutes >= 540);
+  }
+  if (snapDate === lastDate) {
+    if (ageMs <= 10 * 60 * 1000) return false;
+    if (snapUpdatedMs) {
+      const upd = ictParts(snapUpdatedMs);
+      if (upd.date === snapDate && upd.minutes >= 900) return false;
+    }
+    return inWindow || p.date > snapDate || p.minutes >= 540;
+  }
+  return false;  // snapshot newer than the chart: nothing to fix
+}
 
 // Board snapshot (data/rs-latest.json): Chờ mua 1, Chờ mua 2, Top 60
 // plus the latest RS Short/Long point. Fetched with cache-bust on every
@@ -1085,11 +1150,15 @@ async function fetchBoardSnapshot() {
     boardSnapshotStamp = (d.date || "") + "|" + (d.updated_at || "");
     if (d.rs && typeof d.rs === "object") snapshotRS = d.rs;
     latestSnapshotDate = typeof d.date === "string" ? d.date : null;
+    latestSnapshotUpdatedAt = parseTimeMs(d.updated_at);
     // A fresher in-browser fallback (RS + 3 boards) wins over a stale
     // snapshot: polling the old JSON must not repaint yesterday's boards.
+    // Compare instants, not just dates: a fallback computed at 15:20
+    // for today is fresher than a same-date 13:07 snapshot and must
+    // not be repainted over by the 60-second poll.
     const fallbackFresher = rsFallbackCache &&
-      Date.now() - rsFallbackCache.computedAt < REFRESH_MS &&
-      (!latestSnapshotDate || latestSnapshotDate < rsFallbackCache.date);
+      rsFallbackCache.computedAt > latestSnapshotUpdatedAt &&
+      (!latestSnapshotDate || latestSnapshotDate <= rsFallbackCache.date);
     if (!fallbackFresher) {
       if (Array.isArray(d.heatmap)) heatmapData = d.heatmap;
       if ("heatmap_long" in d)
@@ -1144,9 +1213,21 @@ function rsLatestKnownDate() {
 }
 function applyRsFallbackCache() {
   if (!rsFallbackCache || !bars.length) return false;
+  // Never repaint boards with a fallback older than the snapshot.
+  if (latestSnapshotDate && latestSnapshotDate >= rsFallbackCache.date &&
+      latestSnapshotUpdatedAt >= rsFallbackCache.computedAt) return false;
   const lastDate = bars[bars.length - 1].date;
   if (rsFallbackCache.date !== lastDate) return false;
-  if (Date.now() - rsFallbackCache.computedAt >= REFRESH_MS) return false;
+  // Inside the trading window a cache older than one refresh cycle is
+  // stale and a new scan should run; outside it (evening/weekend) the
+  // same-session cache is the final close data and stays valid, so the
+  // page does not rescan all evening.
+  const pNow = ictParts(Date.now());
+  const inWindow = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+      .includes(pNow.weekday) &&
+    pNow.minutes >= 540 && pNow.minutes <= 935;
+  if (inWindow &&
+      Date.now() - rsFallbackCache.computedAt >= REFRESH_MS) return false;
   if (!rsByDate) rsByDate = new Map();
   const entry = rsFallbackCache.values.get(symbol);
   rsByDate.set(lastDate, entry
@@ -1180,17 +1261,26 @@ function applyRsFallbackCache() {
     applyMarketCorePoint(rsFallbackCache.marketCore);
   }
   if (rsFallbackCache.sectors) applySectorPoint(rsFallbackCache.sectors);
-  setRsCalcStatus("RS + 3 bảng + lõi tính lúc " + timeTxt, false);
+  setRsCalcStatus("RS + 3 bảng + lõi tính lúc " + timeTxt +
+    (rsFallbackCache.durationMs
+      ? " (quét " + Math.round(rsFallbackCache.durationMs / 1000) + "s)"
+      : ""), false);
   return true;
 }
 function maybeStartRsFallback() {
   if (!bars.length || rsFallbackRunning) return;
   const lastDate = bars[bars.length - 1].date;
-  const coreStale = !coreSeries || !coreSeries.dates.length ||
-    coreSeries.dates[coreSeries.dates.length - 1] < lastDate;
-  if (latestSnapshotDate && latestSnapshotDate >= lastDate && !coreStale) {
-    setRsCalcStatus("", false);
-    return;  // snapshot already covers RS + boards + core
+  // Only a loaded-but-stale core series counts; coreSeries === null
+  // just means the history file has not loaded yet.
+  const coreStale = !!(coreSeries && coreSeries.dates.length &&
+    coreSeries.dates[coreSeries.dates.length - 1] < lastDate);
+  if (!boardFallbackNeeded(Date.now(), latestSnapshotDate,
+      latestSnapshotUpdatedAt, lastDate, coreStale)) {
+    // Snapshot fresh enough. Still re-apply a fresher fallback cache
+    // (e.g. computed after the snapshot stamp) so boards keep the
+    // newest numbers; otherwise clear the calc status.
+    if (!applyRsFallbackCache()) setRsCalcStatus("", false);
+    return;
   }
   if (applyRsFallbackCache()) return;
   if (Date.now() - lastRsFallbackStartedAt < REFRESH_MS) return;
@@ -1408,7 +1498,8 @@ function buildChoMuaJS(histories, rsLongByCode) {
 }
 async function runRsFallback(targetDate) {
   rsFallbackRunning = true;
-  lastRsFallbackStartedAt = Date.now();
+  const scanStartedAt = Date.now();
+  lastRsFallbackStartedAt = scanStartedAt;
   setRsCalcStatus("Đang tính RS + 3 bảng + lõi...", false);
   try {
     const [universe, allCodes] = await Promise.all(
@@ -1473,12 +1564,17 @@ async function runRsFallback(targetDate) {
     await loadSectors();
     await loadCoreHistory();
     const sectors = buildSectorsJS(histories, targetDate);
-    // A fresh snapshot may have arrived while computing; it wins.
-    if (latestSnapshotDate && latestSnapshotDate >= targetDate) {
+    // A snapshot stamped after this scan started may have arrived
+    // while computing; it wins. A same-date snapshot stamped BEFORE
+    // the scan (the stale one that triggered us) must not discard
+    // the fresh fallback result.
+    if (latestSnapshotDate && latestSnapshotDate >= targetDate &&
+        latestSnapshotUpdatedAt > scanStartedAt) {
       setRsCalcStatus("", false);
       return;
     }
-    rsFallbackCache = { date: targetDate, computedAt: Date.now(), values,
+    rsFallbackCache = { date: targetDate, computedAt: Date.now(),
+      durationMs: Date.now() - scanStartedAt, values,
       heatmap, heatmapLong, choMua1, choMua2, marketCore, sectors };
     if (bars.length && bars[bars.length - 1].date === targetDate) {
       applyRsFallbackCache();
@@ -1571,7 +1667,8 @@ function rsLongMap() {
       if (Array.isArray(pair) && pair[1] != null) out.set(sym, pair[1]);
     }
   }
-  if (rsFallbackCache && Date.now() - rsFallbackCache.computedAt < REFRESH_MS &&
+  if (rsFallbackCache &&
+      rsFallbackCache.computedAt > latestSnapshotUpdatedAt &&
       (!latestSnapshotDate || rsFallbackCache.date >= latestSnapshotDate)) {
     for (const [sym, e] of rsFallbackCache.values) {
       if (e && e.long != null) out.set(sym, e.long);
